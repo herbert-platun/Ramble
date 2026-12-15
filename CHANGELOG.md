@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 
 ## [Unveröffentlicht]
 
+## [0.1.0a5] – 2026-12-15
+
 ### Geändert
 - **Release-Workflow:** Ein Release lässt sich jetzt ohne eigenen Rechner in GitHub auslösen (Actions → Build → Run workflow,
   Tag eintragen). Der Workflow prüft, dass der Tag zur Version passt, legt Tag und Vorabversion an oder hängt die Datei an ein
@@ -77,6 +79,7 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 ## [0.1.0a3]
 Frühe Alpha, siehe Git-Verlauf.
 
-[Unveröffentlicht]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a4...HEAD
+[Unveröffentlicht]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a5...HEAD
+[0.1.0a5]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a4...v0.1.0a5
 [0.1.0a4]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a3...v0.1.0a4
 [0.1.0a3]: https://github.com/herbert-platun/Ramble/releases/tag/v0.1.0a3
