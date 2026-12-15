@@ -4,6 +4,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 
 ## [Unveröffentlicht]
 
+### Geändert
+- **Release-Workflow:** Ein Release lässt sich jetzt ohne eigenen Rechner in GitHub auslösen (Actions → Build → Run workflow,
+  Tag eintragen). Der Workflow prüft, dass der Tag zur Version passt, legt Tag und Vorabversion an oder hängt die Datei an ein
+  bestehendes Release. Ein Fehler bei Python 3.13 bricht 3.10 nicht mehr ab.
+
 ## [0.1.0a4] – 2026-12-15
 
 ### Hinzugefügt

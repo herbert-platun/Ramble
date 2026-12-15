@@ -5,6 +5,13 @@ on:
     branches: [main, slots-und-gruppen]
     tags: ["v*"]
   pull_request:
+  # Release ohne eigenen Rechner: Actions → Build → Run workflow (Branch main, Tag eintragen).
+  # Legt Tag und Vorabversion an oder hängt die Datei an ein bestehendes Release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag, z. B. v0.1.0a5 (muss zur Version in auslosung/__init__.py passen)"
+        required: true
 
 permissions:
   contents: write
@@ -13,6 +20,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false        # ein Fehler bei 3.13 bricht 3.10 nicht ab
       matrix:
         python: ["3.10", "3.13"]
     steps:
@@ -27,8 +35,21 @@ jobs:
         with:
           name: auslosung.py
           path: dist/auslosung.py
+      - name: Release nur von main aus
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: echo "Bitte den Workflow auf dem Branch main starten, nicht auf ${GITHUB_REF_NAME}." && exit 1
       - name: Release
-        if: matrix.python == '3.13' && startsWith(github.ref, 'refs/tags/v')
+        if: matrix.python == '3.13' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/auslosung.py --prerelease --generate-notes
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          case "$TAG" in v[0-9]*) ;; *) echo "Ungültiger Tag: $TAG"; exit 1;; esac
+          VERSION=$(python -c "import auslosung; print(auslosung.__version__)")
+          [ "v$VERSION" = "$TAG" ] || { echo "Tag $TAG passt nicht zur Version $VERSION in auslosung/__init__.py"; exit 1; }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/auslosung.py --clobber      # Release existiert schon: nur die Datei anhängen
+          else
+            gh release create "$TAG" dist/auslosung.py --prerelease --generate-notes --target "$GITHUB_SHA"
+          fi
