@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 
 ## [Unveröffentlicht]
 
+## [0.1.0a4] – 2026-12-15
+
 ### Hinzugefügt
 - **Betrieb im Internet:** Schalter `--proxy` für den Betrieb hinter einem Reverse Proxy (Client-IP aus `X-Forwarded-For`).
 - **Deployment-Dateien** in `deploy/`: `nginx.conf`, `apache.conf`, `ramble.service` (systemd, gehärtet), `install.sh`,
@@ -33,3 +35,7 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 
 ## [0.1.0a3]
 Frühe Alpha, siehe Git-Verlauf.
+
+[Unveröffentlicht]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a4...HEAD
+[0.1.0a4]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a3...v0.1.0a4
+[0.1.0a3]: https://github.com/herbert-platun/Ramble/releases/tag/v0.1.0a3
