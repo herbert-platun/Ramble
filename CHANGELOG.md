@@ -21,11 +21,18 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 - **Frontend:** Der Zwischenspeicher `el._h` an DOM-Elementen ist durch `setHtml()` und `changed()` in `core.js` ersetzt
   (WeakMap statt Eigenschaften an Elementen). Reine Darstellungslogik von Host- und Handy-Seite steht in `pages/host-view.js`
   und `pages/play-view.js` (Zustand rein, Text oder HTML raus, kein DOM). `fmt` liegt in `core.js` und ist ohne Browser importierbar.
+- **Host- und Handy-Seite weiter zerlegt:** Der Phasenwechsel (`enterPhase`, vorher eine Kette aus If/Else mit über 60 Zeilen)
+  ist eine Tabelle kleiner Funktionen je Phase, die Effekte des Automaten (`slotEvent`) sind ebenfalls eine Tabelle, `loop`
+  trennt Phasenwechsel und Sekundenzähler. Banner, Karten, Wettschein, Pause, Stempel und Ergebniszeilen sind reine Funktionen in
+  `host-view.js` und `play-view.js`.
 - **Typen:** mypy meldet keinen Fehler mehr (vorher 36). `Draws.fetch`, `Database.get` und `Tx.get` für Zeilen, die es geben muss.
 
 ### Hinzugefügt
 - **CI:** Eigene Jobs für ruff, mypy, Abdeckung (Untergrenze 85 %), JavaScript-Syntax und den Browser-Test.
-- **JavaScript-Tests:** `node --test tests/js/*.test.js` prüft Hilfen aus `core.js` und die neuen Ansichtsmodule (19 Tests), läuft in der CI.
+- **JavaScript-Tests:** `node --test tests/js/*.test.js` prüft Hilfen aus `core.js` und die neuen Ansichtsmodule (30 Tests), läuft in der CI.
+- **DOM-Schnappschüsse (`tests/e2e/snapshot.js`):** Lädt Host- und Handy-Seite mit festen Spielzuständen, angehaltener Uhr und festem
+  Zufall und schreibt das DOM zu vier Zeitpunkten in eine Datei. Vor und nach einem Umbau laufen lassen und vergleichen. Der Umbau
+  oben ergab in allen 26 Fällen (acht Spielzustände, Host und Handy) dasselbe DOM wie vorher.
 - **Tests:** 74 statt 39. Alle Routen inklusive Verwaltung über echtes HTTP, Zustandsaufbau, Versand und Zeitplan, CLI, Router,
   Datenbankwartung. Abdeckung von 78 % auf 95 %.
 

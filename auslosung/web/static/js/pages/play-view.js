@@ -1,5 +1,5 @@
 // Handy: reine Darstellungslogik (Zustand rein, HTML raus), ohne DOM und Uhr, testbar mit node --test.
-import { chipRanking, esc, fmt, ranked, signed, skinHtml } from "../core.js";
+import { chipRanking, esc, fmt, ranked, signed, skinClass, skinHtml, sum } from "../core.js";
 
 const dec = (n) => String(n).replace(".", ",");
 
@@ -75,4 +75,103 @@ export function verdictView(p, meId) {
     className: "verdict panel" + cls + (isMe ? " me" : ""),
     html: `<p class="k">${isMe ? "Dich hat’s erwischt" : "Gezogen"}</p><p class="nm">${esc(p.winner)}</p>${body}`,
   };
+}
+
+// -- Banner, Karten und Wettschein ---------------------------------------------------
+const STEPS = ["Setzen", "Walzen", "Auszahlung"];
+export const stepsHtml = (at) => `<ol class="brk-steps">${STEPS.map((x, i) => `<li class="${i < at ? "done" : i === at ? "now" : ""}">${x}</li>`).join("")}</ol>`;
+
+const symbols = (n) => (n === 1 ? "ein Symbol" : `${n} Symbole`);
+
+/** Eigene Einsätze als Satz: „300 auf Kirsche" oder „300 auf 3 Symbole"; nichts gesetzt: empty. */
+function stakesText(w, p, empty) {
+  const k = Object.keys(w).length;
+  return k ? `${fmt(sum(w))} auf ${k === 1 ? esc(p.layout.names[Object.keys(w)[0]] ?? "?") : `${k} Symbole`}` : empty;
+}
+
+/** Slots, Einsätze offen: Runde, Zeit, was die letzte Runde dir gebracht hat, was jetzt zu tun ist.
+ *  s: { p, seg, left, meId, myW, canRepeat } */
+export function breakBannerHtml({ p, seg, left, meId, myW, canRepeat }) {
+  const prev = p.rounds.find((r) => r.n === seg.n - 1 && r.locked);
+  let last = "";
+  if (prev) {
+    const x = prev.payouts?.[String(meId)];
+    if (!x) last = `<p class="brk-last">Runde ${prev.n} hast du ausgesetzt.</p>`;
+    else {
+      const staked = sum(x.stakes), net = x.win - staked;
+      last = `<p class="brk-last ${net > 0 ? "up" : "down"}">Runde ${prev.n}: ${x.win
+        ? `<b>+${fmt(x.win)}</b> Chips gewonnen${net < 0 ? ` (Einsatz ${fmt(staked)})` : ""}`
+        : `kein Treffer, <b>−${fmt(staked)}</b>`}</p>`;
+    }
+  }
+  const n = Object.keys(myW).length;
+  const todo = n ? `<p class="brk-todo ok">Gesetzt: <b>${fmt(sum(myW))}</b> auf ${symbols(n)}. Du kannst noch ändern.</p>`
+    : `<p class="brk-todo">Symbol antippen, dann Chips drauflegen${canRepeat ? " oder unten <b>Wie eben</b>" : ""}.</p>`;
+  return `<div class="b brk"><div class="brk-top"><span class="kick">${p.layout.rounds > 1 ? `Runde ${seg.n} von ${p.layout.rounds}` : "Ein Spin"} · Einsätze offen</span><span class="n">${left}</span></div>
+      <div class="brk-bar"><i></i></div>${last}${todo}${stepsHtml(0)}</div>`;
+}
+
+/** Streifen oben je nach Phase. s: { ph, p, seg, left, poolSize, slots, meId, myW, myOn, paying, canRepeat, tip } */
+export function bannerHtml(s) {
+  const { ph, p, seg, left, poolSize, slots, meId, myW, myOn, paying, canRepeat, tip } = s;
+  if (ph === "calls" && p.mode === "slots") return breakBannerHtml({ p, seg, left, meId, myW, canRepeat });
+  if (ph === "calls") return `<div class="b calls"><span class="big">Letzte<br>Tipps</span><span class="n">${left}</span></div>`;
+  if ((ph === "lock" || ph === "spin") && p.mode === "slots") {
+    const mine = stakesText(myW, p, "Du setzt diese Runde aus");
+    return `<div class="b brk run"><div class="brk-top"><span class="kick">${p.layout.rounds > 1 ? `Runde ${seg?.n ?? 1} von ${p.layout.rounds}` : "Ein Spin"}</span><span class="mine">${mine}</span></div>${stepsHtml(paying ? 2 : 1)}</div>`;
+  }
+  if (ph === "lock" || ph === "spin") {
+    const on = p.tips?.[String(meId)] ?? myOn;
+    const mine = on ? `Tipp: ${esc(p.layout.names[String(on)] ?? "?")}` : "ohne Tipp";
+    return `<div class="b lock"><span class="big">Keine Wetten mehr</span><span>${mine}</span></div>`;
+  }
+  if (poolSize < 2) return `<div class="b info">Sobald mindestens zwei Namen im Topf sind, geht es los.</div>`;
+  if (slots) return `<div class="b info"><span>Setz Chips auf <b>Symbole</b>. Jedes Muster deines Symbols zahlt aus, Faktoren vervielfachen. Mehrere Symbole gleichzeitig gehen.</span></div>`;
+  return `<div class="b info"><span>Tipp <b>kostenlos</b> auf einen Namen. Liegst du richtig, gibt es <b>+${fmt(tip)}</b> Chips.</span></div>`;
+}
+
+/** Karten der Namen (Tipp) oder Symbole (Slots).
+ *  s: { list, slots, open, myW, myOn, serverOn (dein Tipp laut Server), selId, meId, meWagers } */
+export function cardsHtml({ list, slots, open, myW, myOn, serverOn, selId, meId, meWagers }) {
+  if (!list.length) return `<p class="note">Noch ist der Topf leer.</p>`;
+  const max = Math.max(1, ...list.map((e) => (slots ? e.backed : e.backers) || 0));
+  return list.map((e, i) => {
+    const who = `${esc(e.name)}${e.id === meId ? ` <small>(du)</small>` : ""}`;
+    if (slots) {
+      const mine = myW[String(e.id)] || 0;
+      const others = (e.backed || 0) - (meWagers?.[String(e.id)] || 0);
+      return `<button class="card scard ${skinClass(e.skin)}" role="radio" data-key="s${e.id}" data-id="${e.id}" aria-checked="${e.id === selId}" ${open ? "" : "disabled"} style="--i:${i}">
+          <span class="mine" ${mine ? "" : "hidden"}>${mine ? fmt(mine) : ""}</span>
+          <svg class="sym"><use href="#sym-${e.skin?.[0] ?? "chip"}"/></svg>
+          <span class="nm">${who}</span>
+          <span class="crowd"><span>${others > 0 ? `andere ${fmt(others)}` : "noch frei"}</span></span>
+          <span class="heat"><i style="width:${((e.backed || 0) / max) * 100}%"></i></span>
+        </button>`;
+    }
+    const others = (e.backers || 0) - (e.id === serverOn ? 1 : 0);
+    return `<button class="card" role="radio" data-key="t${e.id}" data-id="${e.id}" aria-checked="${e.id === myOn}" ${open ? "" : "disabled"} style="--i:${i}">
+        <span class="mine" ${e.id === myOn ? "" : "hidden"}>Tipp</span>
+        <span class="nm">${who}</span>
+        <span class="crowd"><span>${others > 0 ? `${others} ${others === 1 ? "anderer Tipp" : "andere Tipps"}` : e.id === myOn ? "nur du" : "noch frei"}</span></span>
+        <span class="heat"><i style="width:${((e.backers || 0) / max) * 100}%"></i></span>
+      </button>`;
+  }).join("");
+}
+
+/** Zeile im Wettschein. s: { slots, open, total, myW, myOn, lastSum (null: nicht wiederholbar), selId, nameOf, tip, q } */
+export function slipHtml({ slots, open, total, myW, myOn, lastSum, selId, nameOf, tip, q }) {
+  const n = Object.keys(myW).length;
+  if (!slots) {
+    if (!open) return `<span class="on">Tipps sind gesperrt</span>`;
+    if (!myOn) return `<span class="on">Tipp einen Namen an. Kostet nichts.</span>`;
+    return `<span class="on">Dein Tipp: <b>${esc((myOn && nameOf(myOn)) ?? "?")}</b></span><span class="calc"><span class="bx w">+${fmt(tip)}</span></span>`;
+  }
+  if (!open) return `<span class="on">${n ? `${fmt(sum(myW))} auf ${symbols(n)}` : "Einsätze sind gesperrt"}</span>`;
+  if (!total) return `<span class="on">Keine Chips mehr. Neue gibt es, wenn der Host die Bank zurücksetzt.</span>`;
+  if (!n && lastSum !== null) return `<span class="on">Symbol antippen oder</span><button class="again" data-repeat>Wie eben · ${fmt(lastSum)}</button>`;
+  if (!selId) return `<span class="on">${n ? `${fmt(sum(myW))} auf ${symbols(n)} · ` : ""}Symbol antippen, dann Chips drauf</span>`;
+  const st = myW[String(selId)] || 0, name = esc(nameOf(selId) ?? "?");
+  if (!st) return `<span class="on"><b>${name}</b> gewählt · Chips antippen</span>`;
+  return `<span class="on">auf <b>${name}</b>${n > 1 ? ` · gesamt ${fmt(sum(myW))}` : ""}</span>
+          <span class="calc" title="Jedes Muster zahlt Einsatz × Punkte × Quote"><span class="bx s">${fmt(st)}</span><span class="op">×</span><span class="bx q">Pkt</span>${q ? `<span class="op">×</span><span class="bx m">${dec(q)}</span>` : ""}</span>`;
 }

@@ -4,10 +4,10 @@
 // Slots: Chips auf beliebig viele Symbole, je Runde neu. Jedes Muster eines
 // Symbols zahlt Einsatz × Musterpunkte × Faktor × Quote.
 import { STAGES } from "../stages/index.js";
-import { leadersHtml, paytableHtml, verdictView, winbarHtml, winbarModel } from "./play-view.js";
+import { bannerHtml, cardsHtml, leadersHtml, paytableHtml, slipHtml, verdictView, winbarHtml, winbarModel } from "./play-view.js";
 import { sound } from "../audio.js";
 import { slotSfx } from "../slot-sfx.js";
-import { api, chipRanking, esc, live, setHtml, phaseKey, segment, serverNow, skinClass, stagePhase, store, sum,
+import { api, chipRanking, live, setHtml, phaseKey, segment, serverNow, stagePhase, store, sum,
   syncClock, toast } from "../core.js";
 import { Background, bump, center, countTo, fmt, particles, pop, shake, sleep } from "../fx.js";
 
@@ -31,7 +31,6 @@ export function playPage() {
 
   const buzz = (p) => { try { navigator.vibrate?.(p); } catch {} };
   const fresh = (p) => p && serverNow() - p.ends_at < 10 * 60_000;
-  const dec = (x) => String(x).replace(".", ",");
 
   async function boot() {
     const s = await api(`/api/d/${code}/state${token ? "?token=" + encodeURIComponent(token) : ""}`);
@@ -138,39 +137,16 @@ export function playPage() {
     }
   }
 
+  const secsLeft = (seg) => Math.max(0, Math.ceil((seg.locks_at - serverNow()) / 1000));
+  const nameOf = (id) => state.entrants.find((e) => e.id === id)?.name ?? state.pick?.layout.names[String(id)];
+
   function renderBanner() {
-    const p = state.pick, ph = stagePhase(p), n = pool().length;
-    const seg = segment(p);
-    let html;
-    if (ph === "calls" && p.mode === "slots") {
-      html = breakBanner(p, seg);
-      if (!$("gain").hidden) clearGain();          // Pause: das Ergebnis steht im Banner
-    } else if (ph === "calls") {
-      const left = Math.max(0, Math.ceil((seg.locks_at - serverNow()) / 1000));
-      html = `<div class="b calls"><span class="big">Letzte<br>Tipps</span><span class="n">${left}</span></div>`;
-    } else if ((ph === "lock" || ph === "spin") && p.mode === "slots") {
-      const w = myW, k = Object.keys(w).length;
-      const mine = k ? `${fmt(sum(w))} auf ${k === 1 ? esc(p.layout.names[Object.keys(w)[0]] ?? "?") : `${k} Symbole`}` : "Du setzt diese Runde aus";
-      const at = paying ? 2 : 1;
-      html = `<div class="b brk run"><div class="brk-top"><span class="kick">${p.layout.rounds > 1 ? `Runde ${seg?.n ?? 1} von ${p.layout.rounds}` : "Ein Spin"}</span><span class="mine">${mine}</span></div>${stepsHtml(at)}</div>`;
-    } else if (ph === "lock" || ph === "spin") {
-      let mine;
-      if (p.mode === "slots") {
-        const w = myW, k = Object.keys(w).length;
-        mine = k ? `${fmt(sum(w))} auf ${k === 1 ? esc(p.layout.names[Object.keys(w)[0]] ?? "?") : `${k} Symbole`}` : "ohne Einsatz";
-      } else {
-        const on = p.tips?.[String(state.me.id)] ?? myOn;
-        mine = on ? `Tipp: ${esc(p.layout.names[String(on)] ?? "?")}` : "ohne Tipp";
-      }
-      const what = p.mode === "slots" && p.layout.rounds > 1 ? `Runde ${seg?.n ?? 1} läuft` : "Keine Wetten mehr";
-      html = `<div class="b lock"><span class="big">${what}</span><span>${mine}</span></div>`;
-    } else if (n < 2) {
-      html = `<div class="b info">Sobald mindestens zwei Namen im Topf sind, geht es los.</div>`;
-    } else if (slots()) {
-      html = `<div class="b info"><span>Setz Chips auf <b>Symbole</b>. Jedes Muster deines Symbols zahlt aus, Faktoren vervielfachen. Mehrere Symbole gleichzeitig gehen.</span></div>`;
-    } else {
-      html = `<div class="b info"><span>Tipp <b>kostenlos</b> auf einen Namen. Liegst du richtig, gibt es <b>+${fmt(state.rules.tip)}</b> Chips.</span></div>`;
-    }
+    const p = state.pick, ph = stagePhase(p), seg = segment(p);
+    if (ph === "calls" && p.mode === "slots" && !$("gain").hidden) clearGain();   // Pause: das Ergebnis steht im Banner
+    const html = bannerHtml({
+      ph, p, seg, left: ph === "calls" ? secsLeft(seg) : 0, poolSize: pool().length, slots: slots(),
+      meId: state.me.id, myW, myOn, paying, canRepeat: !!lastW && repeatable(), tip: state.rules.tip,
+    });
     if (setHtml($("banner"), html)) drainBar();
   }
 
@@ -180,31 +156,6 @@ export function playPage() {
     if (!bar || !seg) return;
     const frac = Math.max(0, Math.min(1, (seg.locks_at - serverNow()) / Math.max(1, seg.locks_at - seg.calls_at)));
     bar.style.transform = `scaleX(${frac.toFixed(4)})`;
-  }
-
-  const STEPS = ["Setzen", "Walzen", "Auszahlung"];
-  const stepsHtml = (at) => `<ol class="brk-steps">${STEPS.map((x, i) => `<li class="${i < at ? "done" : i === at ? "now" : ""}">${x}</li>`).join("")}</ol>`;
-
-  /** Slots, Einsätze offen: Runde, Zeit, was die letzte Runde dir gebracht hat, was jetzt zu tun ist. */
-  function breakBanner(p, seg) {
-    const left = Math.max(0, Math.ceil((seg.locks_at - serverNow()) / 1000));
-    const prev = p.rounds.find((r) => r.n === seg.n - 1 && r.locked);
-    let last = "";
-    if (prev) {
-      const x = prev.payouts?.[String(state.me.id)];
-      if (!x) last = `<p class="brk-last">Runde ${prev.n} hast du ausgesetzt.</p>`;
-      else {
-        const staked = sum(x.stakes), net = x.win - staked;
-        last = `<p class="brk-last ${net > 0 ? "up" : "down"}">Runde ${prev.n}: ${x.win
-          ? `<b>+${fmt(x.win)}</b> Chips gewonnen${net < 0 ? ` (Einsatz ${fmt(staked)})` : ""}`
-          : `kein Treffer, <b>−${fmt(staked)}</b>`}</p>`;
-      }
-    }
-    const n = Object.keys(myW).length;
-    const todo = n ? `<p class="brk-todo ok">Gesetzt: <b>${fmt(sum(myW))}</b> auf ${n === 1 ? "ein Symbol" : `${n} Symbole`}. Du kannst noch ändern.</p>`
-      : `<p class="brk-todo">Symbol antippen, dann Chips drauflegen${lastW && repeatable() ? " oder unten <b>Wie eben</b>" : ""}.</p>`;
-    return `<div class="b brk"><div class="brk-top"><span class="kick">${p.layout.rounds > 1 ? `Runde ${seg.n} von ${p.layout.rounds}` : "Ein Spin"} · Einsätze offen</span><span class="n">${left}</span></div>
-      <div class="brk-bar"><i></i></div>${last}${todo}${stepsHtml(0)}</div>`;
   }
 
   let counting = false;
@@ -227,34 +178,10 @@ export function playPage() {
   }
 
   function renderCards() {
-    const open = bettingOpen();
-    const list = pool();
-    const sl = slots();
-    const max = Math.max(1, ...list.map((e) => (sl ? e.backed : e.backers) || 0));
-    const c = $("cards");
+    const open = bettingOpen(), sl = slots(), c = $("cards");
     c.classList.toggle("symcards", sl);
     c.setAttribute("aria-label", sl ? "Auf welche Symbole setzt du?" : "Auf wen tippst du?");
-    const html = list.length ? list.map((e, i) => {
-      if (sl) {
-        const mine = myW[String(e.id)] || 0;
-        const others = (e.backed || 0) - (state.me.wagers?.[String(e.id)] || 0);
-        return `<button class="card scard ${skinClass(e.skin)}" role="radio" data-key="s${e.id}" data-id="${e.id}" aria-checked="${e.id === sel}" ${open ? "" : "disabled"} style="--i:${i}">
-          <span class="mine" ${mine ? "" : "hidden"}>${mine ? fmt(mine) : ""}</span>
-          <svg class="sym"><use href="#sym-${e.skin?.[0] ?? "chip"}"/></svg>
-          <span class="nm">${esc(e.name)}${e.id === state.me.id ? ` <small>(du)</small>` : ""}</span>
-          <span class="crowd"><span>${others > 0 ? `andere ${fmt(others)}` : "noch frei"}</span></span>
-          <span class="heat"><i style="width:${((e.backed || 0) / max) * 100}%"></i></span>
-        </button>`;
-      }
-      const others = (e.backers || 0) - (e.id === state.me.on ? 1 : 0);
-      return `<button class="card" role="radio" data-key="t${e.id}" data-id="${e.id}" aria-checked="${e.id === myOn}" ${open ? "" : "disabled"} style="--i:${i}">
-        <span class="mine" ${e.id === myOn ? "" : "hidden"}>Tipp</span>
-        <span class="nm">${esc(e.name)}${e.id === state.me.id ? ` <small>(du)</small>` : ""}</span>
-        <span class="crowd"><span>${others > 0 ? `${others} ${others === 1 ? "anderer Tipp" : "andere Tipps"}` : e.id === myOn ? "nur du" : "noch frei"}</span></span>
-        <span class="heat"><i style="width:${((e.backers || 0) / max) * 100}%"></i></span>
-      </button>`;
-    }).join("") : `<p class="note">Noch ist der Topf leer.</p>`;
-    setHtml(c, html, { keyed: true });
+    setHtml(c, cardsHtml({ list: pool(), slots: sl, open, myW, myOn, serverOn: state.me.on, selId: sel, meId: state.me.id, meWagers: state.me.wagers }), { keyed: true });
     c.classList.toggle("locked", !open);
   }
 
@@ -267,27 +194,10 @@ export function playPage() {
     slip.querySelectorAll("[data-add]").forEach((b) => { b.disabled = !open || f < 1; });
     slip.querySelector("[data-all]").disabled = !open || f < 1;
     slip.querySelector("[data-clear]").disabled = !open || !(sl ? sum(myW) : myOn);
-    let html;
-    if (!sl) {
-      const target = myOn && (state.entrants.find((e) => e.id === myOn)?.name ?? state.pick?.layout.names[String(myOn)]);
-      html = !open ? `<span class="on">Tipps sind gesperrt</span>`
-        : myOn ? `<span class="on">Dein Tipp: <b>${esc(target ?? "?")}</b></span><span class="calc"><span class="bx w">+${fmt(state.rules.tip)}</span></span>`
-          : `<span class="on">Tipp einen Namen an. Kostet nichts.</span>`;
-    } else {
-      const n = Object.keys(myW).length, q = state.rules.pay?.q;
-      const name = sel && (state.entrants.find((e) => e.id === sel)?.name ?? state.pick?.layout.names[String(sel)]);
-      if (!open) html = `<span class="on">${n ? `${fmt(sum(myW))} auf ${n === 1 ? "ein Symbol" : `${n} Symbole`}` : "Einsätze sind gesperrt"}</span>`;
-      else if (!total()) html = `<span class="on">Keine Chips mehr. Neue gibt es, wenn der Host die Bank zurücksetzt.</span>`;
-      else if (!n && repeatable()) html = `<span class="on">Symbol antippen oder</span><button class="again" data-repeat>Wie eben · ${fmt(sum(lastW))}</button>`;
-      else if (!sel) html = `<span class="on">${n ? `${fmt(sum(myW))} auf ${n === 1 ? "ein Symbol" : `${n} Symbole`} · ` : ""}Symbol antippen, dann Chips drauf</span>`;
-      else {
-        const st = myW[String(sel)] || 0;
-        html = !st ? `<span class="on"><b>${esc(name ?? "?")}</b> gewählt · Chips antippen</span>`
-          : `<span class="on">auf <b>${esc(name ?? "?")}</b>${n > 1 ? ` · gesamt ${fmt(sum(myW))}` : ""}</span>
-          <span class="calc" title="Jedes Muster zahlt Einsatz × Punkte × Quote"><span class="bx s">${fmt(st)}</span><span class="op">×</span><span class="bx q">Pkt</span>${q ? `<span class="op">×</span><span class="bx m">${dec(q)}</span>` : ""}</span>`;
-      }
-    }
-    setHtml($("slipLine"), html);
+    setHtml($("slipLine"), slipHtml({
+      slots: sl, open, total: total(), myW, myOn, lastSum: lastW && repeatable() ? sum(lastW) : null, selId: sel,
+      nameOf, tip: state.rules.tip, q: state.rules.pay?.q,
+    }));
     if (sl && stagePhase(state.pick) === "calls") renderBanner();
   }
 
