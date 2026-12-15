@@ -171,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.app.lock:
             self.app.clients.add(c)
             running = draw["code"] in self.app.timers
-        self.app.broadcast(draw["code"])
+        self.app.push(c)
         if not running:          # z. B. nach einem Neustart mitten in einer Session
             self.app.schedule(draw["code"])
         try:
@@ -211,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(HTTPStatus.NOT_FOUND)
             draw = self.draw_or_404(parts[2])
             result = self.action(draw, parts[3], data) or {"ok": True}
-            self.app.broadcast(draw["code"])
+            self.app.notify(draw["code"])
             self.send_json(result)
         except DrawError as e:
             self.send_json({"error": str(e)}, 400)
@@ -275,4 +275,6 @@ def read_json(handler: BaseHTTPRequestHandler, limit: int) -> dict:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # Standard sind 5 wartende Verbindungen: scannt ein ganzer Raum gleichzeitig den QR-Code, würden sie zurückgesetzt
+    request_queue_size = 512
 

@@ -40,6 +40,7 @@ HTTPS, Docker und Reverse Proxy: siehe [deploy/README.md](deploy/README.md). Kur
 ```sh
 python3 -m unittest          # Tests
 python3 tools/bundle.py      # baut dist/auslosung.py
+python3 tools/loadtest.py    # Lasttest mit echten Event-Streams (Server mit --proxy starten)
 ```
 
 `auslosung/game` ist die Spiellogik (rein bzw. mit SQLite), `auslosung/web` Vorlagen und Frontend

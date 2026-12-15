@@ -276,7 +276,7 @@ def admin_route(handler: "Handler", method: str, parts: list[str], qs: dict) -> 
                     return handler.send_json({"ok": True}) or True
                 else:
                     raise LookupError("Unbekannte Aktion")
-                app.broadcast(draw["code"])          # offene Bildschirme sofort aktualisieren
+                app.notify(draw["code"])             # offene Bildschirme sofort aktualisieren
                 return handler.send_json({"ok": True}) or True
         handler.send_error(HTTPStatus.NOT_FOUND)
     except DrawError as e:

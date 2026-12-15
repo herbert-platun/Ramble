@@ -12,4 +12,4 @@ Sicherheit
 - Verwaltung (`--admin`) ist über den Proxy gesperrt, auch ohne Caddy-Regel: Anfragen mit `X-Forwarded-For` gelten nicht als lokal.
   Wartung per SSH-Tunnel: `ssh -L 8000:localhost:8000 server` und dort `--admin` starten.
 - Ratenbegrenzung je IP: 5 neue Tische pro Minute-Burst, 40 schreibende Anfragen Burst (5/s), 30 Event-Streams Burst.
-- Backup: das Volume `ramble-data` (SQLite, WAL) sichern, z. B. `docker compose exec ramble python -c "import sqlite3;sqlite3.connect('/data/auslosung.db').execute(\"VACUUM INTO '/data/backup.db'\")"`.
+- Backup: läuft automatisch (täglich, 7 Stück) nach `/data/backups` (`--backup-dir`, `--backup-hours`, `--backup-keep`). Zusätzlich das Volume `ramble-data` (SQLite, WAL) sichern, z. B. `docker compose exec ramble python -c "import sqlite3;sqlite3.connect('/data/auslosung.db').execute(\"VACUUM INTO '/data/backup.db'\")"`.

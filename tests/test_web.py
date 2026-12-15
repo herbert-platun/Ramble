@@ -150,3 +150,14 @@ class InternetTest(unittest.TestCase):
         _, headers = self.req(base, "/")
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(headers["X-Frame-Options"], "DENY")
+
+
+class ClientQueueTest(unittest.TestCase):
+    def test_slow_client_keeps_newest_state(self):
+        from auslosung.app import Client
+        c = Client("ABCD", None, "http://x")
+        for i in range(40):
+            c.send(str(i))
+        got = [c.q.get_nowait() for _ in range(c.q.qsize())]
+        self.assertEqual(got[-1], "39")
+        self.assertEqual(len(got), 16)

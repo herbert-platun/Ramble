@@ -382,3 +382,21 @@ class SlotsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackupTest(unittest.TestCase):
+    def test_backup_is_consistent_and_rotates(self):
+        import sqlite3, tempfile
+        from pathlib import Path
+        from auslosung.backup import make_backup
+        s, db = fresh()
+        d = s.create("Sicherung")
+        with tempfile.TemporaryDirectory() as tmp:
+            files = [make_backup(db, tmp, keep=2) for _ in range(3)]
+            left = sorted(Path(tmp).glob("auslosung-*.db"))
+            self.assertEqual(len(left), 2)
+            self.assertFalse(files[0].exists())
+            con = sqlite3.connect(files[-1])
+            self.assertEqual(con.execute("SELECT title FROM draws").fetchone()[0], "Sicherung")
+            self.assertEqual(con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            con.close()
