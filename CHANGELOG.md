@@ -25,11 +25,20 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
   ist eine Tabelle kleiner Funktionen je Phase, die Effekte des Automaten (`slotEvent`) sind ebenfalls eine Tabelle, `loop`
   trennt Phasenwechsel und Sekundenzähler. Banner, Karten, Wettschein, Pause, Stempel und Ergebniszeilen sind reine Funktionen in
   `host-view.js` und `play-view.js`.
+- **Ton und Effekte:** Gemeinsame Helfer (`mtof`, `rnd`, seeded) stehen in `audio-util.js` statt dreimal. Der Puls der Knöpfe
+  (`--pulse`, `--swing`) liegt in `beat.js` und startet von Host- und Handy-Seite, nicht mehr als Nebenwirkung beim Import von
+  `audio.js`; `_hit` und `groove` sind Teil der Klasse statt nachträglich angehängt. In `fx.js` hängen Farben, Größe, Schwerkraft und
+  Zeichenfunktion der Partikel an Tabellen je Art, die drei Bildschleifen teilen sich `everyFrame`.
 - **Typen:** mypy meldet keinen Fehler mehr (vorher 36). `Draws.fetch`, `Database.get` und `Tx.get` für Zeilen, die es geben muss.
 
 ### Hinzugefügt
 - **CI:** Eigene Jobs für ruff, mypy, Abdeckung (Untergrenze 85 %), JavaScript-Syntax und den Browser-Test.
-- **JavaScript-Tests:** `node --test tests/js/*.test.js` prüft Hilfen aus `core.js` und die neuen Ansichtsmodule (30 Tests), läuft in der CI.
+- **JavaScript-Tests:** `node --test tests/js/*.test.js` prüft Hilfen aus `core.js` und die neuen Ansichtsmodule (33 Tests), läuft in der CI.
+- **Klang- und Effekt-Aufzeichnung (`tests/js/audio.test.js`, `fx.test.js`):** Eine Attrappe der Web-Audio-API, von Canvas und WebGL
+  zeichnet bei fester Uhr und festem Zufall jeden Aufruf von `audio.js`, `slot-sfx.js`, `slot-real.js` und `fx.js` auf (rund 40 000
+  Zeilen Klang, 21 000 Zeilen Effekte) und vergleicht mit einer eingefrorenen Referenz. Jede Änderung an Tonhöhe, Lautstärke, Zeitpunkt
+  oder Zeichnung fällt auf. Bewusste Änderungen: `UPDATE_GOLDEN=1 node tests/js/audio.test.js`. Prüft außerdem, dass jede öffentliche
+  Methode abgedeckt ist.
 - **DOM-Schnappschüsse (`tests/e2e/snapshot.js`):** Lädt Host- und Handy-Seite mit festen Spielzuständen, angehaltener Uhr und festem
   Zufall und schreibt das DOM zu vier Zeitpunkten in eine Datei. Vor und nach einem Umbau laufen lassen und vergleichen. Der Umbau
   oben ergab in allen 26 Fällen (acht Spielzustände, Host und Handy) dasselbe DOM wie vorher.
