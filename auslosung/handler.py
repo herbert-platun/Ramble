@@ -41,10 +41,11 @@ class RateLimit:
 
 class Handler(BaseHTTPRequestHandler):
     app: App
-    # Schreibende Anfragen allgemein, Tische anlegen und Streams strenger
-    writes = RateLimit(burst=40, per_sec=5)
-    creates = RateLimit(burst=5, per_sec=1 / 60)
-    streams = RateLimit(burst=30, per_sec=0.5)
+    # Je IP. Ein ganzer Raum teilt sich oft eine öffentliche Adresse (WLAN, NAT): die Grenzen für Mitspieler
+    # sind darum weit (Hunderte Handys), nur Tische anlegen ist streng. Gröberen Schutz übernimmt der Webserver.
+    writes = RateLimit(burst=600, per_sec=100)
+    creates = RateLimit(burst=10, per_sec=1 / 30)
+    streams = RateLimit(burst=400, per_sec=20)
     server_version = f"Auslosung/{__version__}"
     # Verbindung offen halten, sonst kostet jeder Klick einen neuen Verbindungsaufbau
     protocol_version = "HTTP/1.1"

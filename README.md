@@ -32,7 +32,7 @@ Ungespeicherte Tische werden nach 12 Stunden ohne Aktivität gelöscht.
 
 ## Im Internet betreiben
 
-HTTPS, Docker und Reverse Proxy: siehe [deploy/README.md](deploy/README.md). Kurz:
+nginx, Apache, systemd, Docker/Caddy und HTTPS: siehe [deploy/README.md](deploy/README.md). Kurz:
 `RAMBLE_DOMAIN=los.example.org docker compose -f deploy/docker-compose.yml up -d --build`
 
 ## Entwickeln
@@ -40,6 +40,7 @@ HTTPS, Docker und Reverse Proxy: siehe [deploy/README.md](deploy/README.md). Kur
 ```sh
 python3 -m unittest          # Tests
 python3 tools/bundle.py      # baut dist/auslosung.py
+BASE=http://127.0.0.1:8770 node tests/e2e/flow.js   # Browser-Test (Playwright), Server dazu starten
 python3 tools/loadtest.py    # Lasttest mit echten Event-Streams (Server mit --proxy starten)
 ```
 

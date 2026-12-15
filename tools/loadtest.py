@@ -26,12 +26,21 @@ class Http:
     async def post(self, path, body, ip):
         r, w = await asyncio.open_connection(self.host, self.port)
         raw = json.dumps(body).encode()
-        w.write((f"POST {path} HTTP/1.1\r\nHost: {self.host}\r\nX-Forwarded-For: {ip}\r\nContent-Type: application/json\r\n"
+        w.write((f"POST {path} HTTP/1.1\r\nHost: {self.host}\r\nX-Forwarded-For: {ip}\r\nAccept-Encoding: identity\r\nContent-Type: application/json\r\n"
                  f"Content-Length: {len(raw)}\r\nConnection: close\r\n\r\n").encode() + raw)
         await w.drain()
         data = await r.read()
         w.close()
         head, _, rest = data.partition(b"\r\n\r\n")
+        if b"transfer-encoding: chunked" in head.lower():       # z. B. hinter nginx mit gzip
+            out = b""
+            while rest:
+                size, _, rest = rest.partition(b"\r\n")
+                n = int(size.split(b";")[0] or b"0", 16)
+                if n == 0:
+                    break
+                out, rest = out + rest[:n], rest[n + 2:]
+            rest = out
         return int(head.split()[1]), json.loads(rest or b"{}")
 
     async def stream(self, path, ip, on_state, ready):
@@ -39,15 +48,30 @@ class Http:
         w.write(f"GET {path} HTTP/1.1\r\nHost: {self.host}\r\nX-Forwarded-For: {ip}\r\n\r\n".encode())
         await w.drain()
         status = int((await r.readline()).split()[1])
+        chunked = False
+        while line := (await r.readline()).strip():            # Kopfzeilen
+            chunked |= line.lower() == b"transfer-encoding: chunked"
         if status != 200:
             ready.set_exception(RuntimeError(f"Stream: HTTP {status}"))
             return
-        while (await r.readline()).strip():        # Kopfzeilen überspringen
-            pass
         ready.set_result(True)
-        while line := await r.readline():
-            if line.startswith(b"data: "):
-                on_state(json.loads(line[6:]), time.perf_counter())
+        buf = b""
+        while True:
+            if chunked:                                        # z. B. hinter nginx
+                size = int((await r.readline()).split(b";")[0] or b"0", 16)
+                if size == 0:
+                    return
+                buf += await r.readexactly(size)
+                await r.readexactly(2)
+            else:
+                line = await r.readline()
+                if not line:
+                    return
+                buf += line
+            *lines, buf = buf.split(b"\n")
+            for line in lines:
+                if line.startswith(b"data: "):
+                    on_state(json.loads(line[6:]), time.perf_counter())
 
 
 def pct(xs, p):

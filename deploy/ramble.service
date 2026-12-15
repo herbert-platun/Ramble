@@ -1,0 +1,29 @@
+# /etc/systemd/system/ramble.service  (siehe install.sh)
+[Unit]
+Description=Ramble Auslosung
+After=network.target
+
+[Service]
+User=ramble
+Group=ramble
+# RAMBLE_URL=https://los.example.org steht in /etc/ramble.env
+EnvironmentFile=/etc/ramble.env
+ExecStart=/usr/bin/python3 /opt/ramble/auslosung.py --host 127.0.0.1 --port 8000 --proxy \
+    --db /var/lib/ramble/auslosung.db --backup-dir /var/lib/ramble/backups --url ${RAMBLE_URL}
+Restart=on-failure
+RestartSec=2
+StateDirectory=ramble
+# Härtung
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target
