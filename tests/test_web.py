@@ -98,3 +98,55 @@ class ApiTest(unittest.TestCase):
         self.assertIs(conn.sock, sock)
         self.assertEqual(request("POST", "/api/draws", b"x" * 20_000), (400, "close"))
         self.assertEqual(request("GET", "/api/draws"), (200, None))
+
+
+class InternetTest(unittest.TestCase):
+    """Betrieb hinter Reverse Proxy: Ratenbegrenzung je Client-IP, Verwaltung nie von außen."""
+
+    def serve(self, **app_kw):
+        from auslosung.admin import Admin
+        from auslosung.handler import RateLimit
+        draws, db = fresh()
+        app = App(draws, 0, "https://los.example.org", proxy=True)
+        app.admin, app.admin_key = Admin(db, draws), "geheim"
+        quiet = type("H", (Handler,), {"log_message": lambda *a: None, "app": app,
+                                       "creates": RateLimit(2, 0.0001), "writes": RateLimit(50, 1),
+                                       "streams": RateLimit(5, 0.0001)})
+        httpd = Server(("127.0.0.1", 0), quiet)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close()))
+        return f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def req(self, base, path, body=None, ip=None, key=None):
+        headers = {"Content-Type": "application/json"}
+        if ip:
+            headers["X-Forwarded-For"] = ip
+        if key:
+            headers["X-Admin-Key"] = key
+        r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), headers)
+        try:
+            with urllib.request.urlopen(r, timeout=5) as resp:
+                return resp.status, resp.headers
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.headers
+
+    def test_create_is_rate_limited_per_forwarded_ip(self):
+        base = self.serve()
+        codes = [self.req(base, "/api/draws", {"title": "x"}, ip="203.0.113.7")[0] for _ in range(3)]
+        self.assertEqual(codes, [200, 200, 429])
+        # Eine andere Client-IP ist davon unberührt; ein vorgetäuschter Anfang der Kette ändert nichts
+        self.assertEqual(self.req(base, "/api/draws", {"title": "x"}, ip="198.51.100.9")[0], 200)
+        self.assertEqual(self.req(base, "/api/draws", {"title": "x"}, ip="1.1.1.1, 203.0.113.7")[0], 429)
+
+    def test_admin_not_reachable_through_proxy(self):
+        base = self.serve()
+        self.assertEqual(self.req(base, "/api/admin/overview", key="geheim")[0], 200)        # direkt, lokal
+        self.assertEqual(self.req(base, "/api/admin/overview", key="geheim", ip="203.0.113.7")[0], 404)
+        self.assertEqual(self.req(base, "/admin", ip="203.0.113.7")[0], 404)
+
+    def test_security_headers(self):
+        base = self.serve()
+        _, headers = self.req(base, "/")
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(headers["X-Frame-Options"], "DENY")

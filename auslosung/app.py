@@ -31,8 +31,9 @@ class Client:
 
 
 class App:
-    def __init__(self, draws: Draws, port: int, public_url: str | None):
+    def __init__(self, draws: Draws, port: int, public_url: str | None, proxy: bool = False):
         self.draws, self.port, self.public_url = draws, port, public_url
+        self.proxy = proxy                       # hinter Reverse Proxy: X-Forwarded-For für Ratenbegrenzung
         self.lan = lan_ip()
         self.clients: set[Client] = set()
         self.lock = threading.Lock()

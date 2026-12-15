@@ -20,6 +20,8 @@ def main(argv=None):
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--db", default=str(DEFAULT_DB), help="Datenbankdatei (Standard: auslosung.db im aktuellen Ordner)")
     ap.add_argument("--url", help="Adresse im QR-Code, z. B. https://los.example.org")
+    ap.add_argument("--proxy", action="store_true",
+                    help="läuft hinter einem Reverse Proxy (Caddy, nginx): Client-IP aus X-Forwarded-For")
     ap.add_argument("--admin", action="store_true", help="Verwaltung unter /admin einschalten")
     ap.add_argument("--admin-key", help="fester Schlüssel für die Verwaltung (sonst bei jedem Start neu)")
     ap.add_argument("--admin-lan", action="store_true", help="Verwaltung auch von anderen Geräten erreichbar")
@@ -28,7 +30,7 @@ def main(argv=None):
     db = Database(args.db)
     db.migrate()
     Draws(db).purge_unsaved()
-    app = App(Draws(db), args.port, args.url)
+    app = App(Draws(db), args.port, args.url, args.proxy)
     if args.admin_key or args.admin_lan:
         args.admin = True
     if args.admin:

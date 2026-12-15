@@ -30,6 +30,11 @@ Optionen: `--port 8000`, `--db auslosung.db`, `--url https://…` (Adresse im QR
 Auf der Startseite erscheinen nur Tische, die am großen Bildschirm gespeichert wurden.
 Ungespeicherte Tische werden nach 12 Stunden ohne Aktivität gelöscht.
 
+## Im Internet betreiben
+
+HTTPS, Docker und Reverse Proxy: siehe [deploy/README.md](deploy/README.md). Kurz:
+`RAMBLE_DOMAIN=los.example.org docker compose -f deploy/docker-compose.yml up -d --build`
+
 ## Entwickeln
 
 ```sh
