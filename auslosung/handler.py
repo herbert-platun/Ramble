@@ -1,4 +1,8 @@
-"""HTTP-Handler (Seiten, Statisches, JSON-API, Event-Stream) und Server, nur Standardbibliothek."""
+"""HTTP-Mechanik: Anfrage entgegennehmen, zur passenden Route leiten, Antwort senden, Event-Stream. Nur Standardbibliothek.
+
+Was bei welchem Pfad passiert, steht in routes.py. Hier stehen nur Dinge, die für alle Routen gelten:
+Ratenbegrenzung, Rumpf lesen, Fehler in Statuscodes übersetzen, Verwaltungsschutz, Cache-Köpfe.
+"""
 from __future__ import annotations
 
 import json
@@ -7,16 +11,27 @@ import secrets
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
-from .admin import admin_route
 from .app import App, Client
-from .game.draws import Draws
 from .game.rules import DrawError
-from .web import assets, pages
+from .routes import router
+from .web import assets
+
+LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+class HttpError(Exception):
+    """Antwort nur mit Statuscode (ohne JSON), z. B. 404 für die abgeschaltete Verwaltung."""
+
+    def __init__(self, status: HTTPStatus):
+        super().__init__(status.phrase)
+        self.status = status
 
 
 class RateLimit:
@@ -41,22 +56,40 @@ class RateLimit:
 
 class Handler(BaseHTTPRequestHandler):
     app: App
-    # Je IP. Ein ganzer Raum teilt sich oft eine öffentliche Adresse (WLAN, NAT): die Grenzen für Mitspieler
-    # sind darum weit (Hunderte Handys), nur Tische anlegen ist streng. Gröberen Schutz übernimmt der Webserver.
-    writes = RateLimit(burst=600, per_sec=100)
-    creates = RateLimit(burst=10, per_sec=1 / 30)
-    streams = RateLimit(burst=400, per_sec=20)
     server_version = f"Auslosung/{__version__}"
     # Verbindung offen halten, sonst kostet jeder Klick einen neuen Verbindungsaufbau
     protocol_version = "HTTP/1.1"
     disable_nagle_algorithm = True      # Kopf und Rumpf nicht auf die Bestätigung warten lassen
     timeout = 60                        # ungenutzte Verbindungen wieder schließen
 
-    def handle_one_request(self):
-        self.command = None             # sonst wird das Schließen nach einem POST als Fehler protokolliert
+    # Je IP. Ein ganzer Raum teilt sich oft eine öffentliche Adresse (WLAN, NAT): die Grenzen für Mitspieler
+    # sind darum weit (Hunderte Handys), nur Tische anlegen ist streng. Gröberen Schutz übernimmt der Webserver.
+    writes = RateLimit(burst=600, per_sec=100)
+    creates = RateLimit(burst=10, per_sec=1 / 30)
+    streams = RateLimit(burst=400, per_sec=20)
+
+    # Zustand der laufenden Anfrage, von dispatch() gesetzt
+    query: dict[str, str]
+    body: dict[str, Any]
+    keep: bool = False                  # Verbindung nach einem POST offen lassen?
+
+    @classmethod
+    def bound_to(cls, app: App) -> type[Handler]:
+        """Handler-Klasse für genau diese Anwendung (der Server legt je Anfrage eine Instanz an)."""
+        return type("BoundHandler", (cls,), {"app": app})
+
+    # -- Verbindung ------------------------------------------------------------
+    def handle(self) -> None:
+        try:
+            super().handle()
+        finally:
+            self.app.draws.db.close()   # SQLite-Verbindung dieses Threads gleich schließen
+
+    def handle_one_request(self) -> None:
+        self.command = ""               # sonst wird das Schließen nach einem POST als Fehler protokolliert
         super().handle_one_request()
 
-    def end_headers(self):
+    def end_headers(self) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("X-Frame-Options", "DENY")
@@ -64,6 +97,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
         super().end_headers()
 
+    def log_message(self, format: str, *args: Any) -> None:
+        if self.command == "POST":
+            sys.stderr.write("· %s\n" % (format % args))
+
+    # -- Anfrage ---------------------------------------------------------------
     def client_ip(self) -> str:
         """Nur mit --proxy zählt X-Forwarded-For (letzter Eintrag = vom Proxy gesetzt), sonst die Verbindung."""
         if self.app.proxy:
@@ -71,21 +109,6 @@ class Handler(BaseHTTPRequestHandler):
             if fwd:
                 return fwd
         return self.client_address[0]
-
-    def limited(self, bucket: RateLimit) -> bool:
-        if bucket.allow(self.client_ip()):
-            return False
-        self.close_connection = True
-        self.send_json({"error": "Zu viele Anfragen – bitte kurz warten"}, 429)
-        return True
-
-    def log_message(self, fmt, *args):
-        if self.command == "POST":
-            sys.stderr.write("· %s\n" % (fmt % args))
-
-    @property
-    def draws(self) -> Draws:
-        return self.app.draws
 
     def base_url(self) -> str:
         if self.app.public_url:
@@ -95,7 +118,77 @@ class Handler(BaseHTTPRequestHandler):
             return f"http://{self.app.lan}:{self.app.port}"
         return f"http://{host}"
 
-    def send_body(self, body: bytes, ctype: str, status=200, cache=False):
+    def limited(self, bucket: RateLimit) -> bool:
+        """True, wenn die Anfrage abgelehnt wurde (die Antwort ist dann schon gesendet)."""
+        if bucket.allow(self.client_ip()):
+            return False
+        self.close_connection = True
+        self.send_json({"error": "Zu viele Anfragen – bitte kurz warten"}, 429)
+        return True
+
+    def read_json(self, limit: int) -> dict[str, Any]:
+        """JSON-Objekt aus dem Rumpf der Anfrage. Alles andere ist eine ungültige Anfrage."""
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 <= n <= limit:
+            raise DrawError("Anfrage zu groß")
+        raw = self.rfile.read(n)
+        self.close_connection = not self.keep       # Rumpf gelesen: Verbindung darf weiterleben
+        data = json.loads(raw or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("JSON-Objekt erwartet")
+        return data
+
+    def check_admin(self, guard: str) -> None:
+        """Verwaltung nur, wenn eingeschaltet und von diesem Rechner. Hinter einem Reverse Proxy kommt jede Anfrage
+        von 127.0.0.1: dann zeigt X-Forwarded-For, dass sie von außen kam. Die API braucht zusätzlich den Schlüssel."""
+        app = self.app
+        local = self.client_address[0] in LOOPBACK and "X-Forwarded-For" not in self.headers
+        if not app.admin or (not local and not app.admin_lan):
+            raise HttpError(HTTPStatus.NOT_FOUND)
+        if guard == "admin_api" and not secrets.compare_digest(self.headers.get("X-Admin-Key", ""), app.admin_key):
+            raise PermissionError("Falscher oder fehlender Schlüssel")
+
+    def dispatch(self, method: str) -> None:
+        url = urlparse(self.path)
+        parts = [p for p in url.path.split("/") if p]
+        self.query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        found = router.match(method, "/" + "/".join(parts))
+        if method == "POST":
+            self.keep = not self.close_connection
+            self.close_connection = True        # erst wieder offen, wenn der Rumpf gelesen ist (read_json)
+        if not found:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        route, params = found
+        try:
+            if route.guard:
+                self.check_admin(route.guard)
+            if method == "POST":
+                if route.limiter and self.limited(getattr(self, route.limiter)):
+                    return
+                self.body = self.read_json(route.limit)
+            result = route.fn(self, **params)
+            if result is not None:
+                self.send_json(result)
+        except HttpError as e:
+            self.send_error(e.status)
+        except DrawError as e:
+            self.send_json({"error": str(e)}, 400)
+        except PermissionError as e:
+            self.send_json({"error": str(e)}, 403)
+        except LookupError as e:
+            self.send_json({"error": str(e)}, 404)
+        except (ValueError, TypeError):
+            self.send_json({"error": "Ungültige Anfrage"}, 400)
+
+    def do_GET(self) -> None:
+        self.dispatch("GET")
+
+    def do_POST(self) -> None:
+        self.dispatch("POST")
+
+    # -- Antworten -------------------------------------------------------------
+    def send_body(self, body: bytes, ctype: str, status: int = 200, cache: bool = False) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -103,11 +196,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_static(self, rel: str, query: dict) -> None:
+    def send_json(self, data: Any, status: int = 200, **dumps: Any) -> None:
+        self.send_body(json.dumps(data, **dumps).encode(), "application/json; charset=utf-8", status)
+
+    def send_static(self, rel: str, query: Mapping[str, object]) -> None:
         """Datei aus web/static. Mit ?v=… (Versionshash) unbegrenzt cachebar, sonst mit ETag prüfen lassen."""
         asset = assets.read(rel)
         if asset is None:
-            return self.send_error(HTTPStatus.NOT_FOUND)
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
         body, ctype, etag = asset
         if self.headers.get("If-None-Match") == etag:
             self.send_response(HTTPStatus.NOT_MODIFIED)
@@ -122,45 +219,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_json(self, data, status=200):
-        self.send_body(json.dumps(data).encode(), "application/json; charset=utf-8", status)
-
-    def draw_or_404(self, code: str) -> dict:
-        d = self.draws.get(code)
-        if not d:
-            raise LookupError("Diesen Tisch gibt es nicht")
-        return d
-
-    def do_GET(self):
-        url = urlparse(self.path)
-        parts = [p for p in url.path.split("/") if p]
-        qs = {k: v[0] for k, v in parse_qs(url.query).items()}
-        if admin_route(self, "GET", parts, qs):
-            return
-        try:
-            if not parts:
-                return self.send_body(pages.page("lobby"), "text/html; charset=utf-8")
-            if parts[0] in ("host", "t") and len(parts) == 2:
-                self.draw_or_404(parts[1])
-                return self.send_body(pages.page("host" if parts[0] == "host" else "play"), "text/html; charset=utf-8")
-            if parts[0] == "static" and len(parts) > 1:
-                return self.send_static("/".join(parts[1:]), qs)
-            if parts == ["favicon.ico"]:
-                return self.send_static("favicon.svg", {"v": 1})
-            if parts == ["api", "draws"]:
-                return self.send_json({"draws": self.draws.recent(), "groups": self.draws.groups()})
-            if len(parts) == 4 and parts[:2] == ["api", "d"]:
-                draw = self.draw_or_404(parts[2])
-                if parts[3] == "state":
-                    return self.send_json(self.app.personal(self.app.public(draw), draw, qs.get("token"),
-                                                            self.base_url()))
-                if parts[3] == "events":
-                    return self.stream(draw, qs.get("token"))
-            self.send_error(HTTPStatus.NOT_FOUND)
-        except LookupError as e:
-            self.send_json({"error": str(e)}, 404)
-
-    def stream(self, draw: dict, token: str | None):
+    def stream(self, draw: dict[str, Any], token: str | None) -> None:
+        """Server-Sent Events: erst der eigene Zustand, danach jeder neue, dazwischen ein Herzschlag."""
         if self.limited(self.streams):
             return
         c = Client(draw["code"], token, self.base_url())
@@ -171,9 +231,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         with self.app.lock:
             self.app.clients.add(c)
-            running = draw["code"] in self.app.timers
         self.app.push(c)
-        if not running:          # z. B. nach einem Neustart mitten in einer Session
+        if not self.app.is_scheduled(draw["code"]):     # z. B. nach einem Neustart mitten in einer Session
             self.app.schedule(draw["code"])
         try:
             self.wfile.write(b"retry: 1500\n\n")
@@ -189,93 +248,9 @@ class Handler(BaseHTTPRequestHandler):
             with self.app.lock:
                 self.app.clients.discard(c)
 
-    def do_POST(self):
-        keep = not self.close_connection
-        self.close_connection = True        # erst wieder offen, wenn der Rumpf gelesen ist (read_json)
-        self.keep = keep
-        parts = [p for p in urlparse(self.path).path.split("/") if p]
-        if admin_route(self, "POST", parts, {}):
-            return
-        try:
-            if self.limited(self.writes):
-                return
-            data = read_json(self, 10_000)
-            if parts == ["api", "draws"]:
-                if self.limited(self.creates):
-                    return
-                d = self.draws.create(data.get("title", ""), data.get("group_id"))
-                return self.send_json({"code": d["code"], "host_key": d["host_key"]})
-            if parts == ["api", "groups", "delete"]:
-                self.draws.delete_group(data.get("id"))
-                return self.send_json({"ok": True})
-            if len(parts) != 4 or parts[:2] != ["api", "d"]:
-                return self.send_error(HTTPStatus.NOT_FOUND)
-            draw = self.draw_or_404(parts[2])
-            result = self.action(draw, parts[3], data) or {"ok": True}
-            self.app.notify(draw["code"])
-            self.send_json(result)
-        except DrawError as e:
-            self.send_json({"error": str(e)}, 400)
-        except PermissionError as e:
-            self.send_json({"error": str(e)}, 403)
-        except LookupError as e:
-            self.send_json({"error": str(e)}, 404)
-        except (ValueError, TypeError):
-            self.send_json({"error": "Ungültige Anfrage"}, 400)
-
-    def action(self, draw: dict, action: str, data: dict):
-        d = self.draws
-        if action == "join":
-            e = d.join(draw, data.get("name", ""))
-            return {"token": e["token"], "claimed": bool(e.get("claimed"))}
-        if action in ("tip", "wager"):
-            me = d.by_token(draw, data.get("token"))
-            if not me:
-                raise PermissionError("Unbekannt – bitte neu eintragen")
-            if action == "tip":
-                return d.tip(draw, me, data.get("entrant_id"))
-            return d.wager(draw, me, data.get("wagers"))
-        if not secrets.compare_digest(str(data.get("host_key") or ""), draw["host_key"]):     # ab hier nur der Host
-            raise PermissionError("Nur der Host darf das")
-        if action == "add":
-            d.join(draw, data.get("name", ""), by_host=True)
-        elif action == "remove":
-            d.remove(draw, data.get("entrant_id"))
-        elif action == "mode":
-            d.set_mode(draw, data.get("mode", ""))
-        elif action == "rounds":
-            d.set_rounds(draw, data.get("rounds"))
-        elif action == "pick":
-            d.pick(d.get(draw["code"]))
-            self.app.schedule(draw["code"])
-        elif action == "group":
-            return d.save_group(draw, data.get("name", ""))
-        elif action == "save":
-            d.set_saved(draw, bool(data.get("saved", True)))
-        elif action == "reset":
-            d.reset(draw)
-        elif action == "bank":
-            d.reset_bank(draw)
-        else:
-            raise LookupError("Unbekannte Aktion")
-
-
-def read_json(handler: BaseHTTPRequestHandler, limit: int) -> dict:
-    """JSON-Objekt aus dem Rumpf der Anfrage. Alles andere ist eine ungültige Anfrage."""
-    n = int(handler.headers.get("Content-Length") or 0)
-    if not 0 <= n <= limit:
-        raise DrawError("Anfrage zu groß")
-    raw = handler.rfile.read(n)
-    handler.close_connection = not handler.keep
-    data = json.loads(raw or b"{}")
-    if not isinstance(data, dict):
-        raise ValueError("JSON-Objekt erwartet")
-    return data
-
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     # Standard sind 5 wartende Verbindungen: scannt ein ganzer Raum gleichzeitig den QR-Code, würden sie zurückgesetzt
     request_queue_size = 512
-

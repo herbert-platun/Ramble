@@ -48,3 +48,29 @@ class AdminTest(unittest.TestCase):
         self.assertIsNotNone(self.s.get(self.d["code"]))
         self.assertTrue(self.a.backup().startswith(b"SQLite format 3"))
         self.assertEqual(self.a.integrity()["integrity"], ["ok"])
+
+
+class DatabaseMaintenanceTest(unittest.TestCase):
+    def setUp(self):
+        self.s, self.db = fresh()
+        self.s.create("Wartung")
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_vacuum_backup_readonly_get(self):
+        import sqlite3
+        before, after = self.db.vacuum()
+        self.assertGreater(before, 0)
+        self.assertGreater(after, 0)
+        self.assertEqual(self.db.backup_bytes()[:15], b"SQLite format 3")
+        conn = self.db.open_readonly()
+        self.addCleanup(conn.close)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM draws").fetchone()[0], 1)
+        with self.assertRaises(sqlite3.OperationalError):
+            conn.execute("DELETE FROM draws")
+        self.assertEqual(self.db.get("SELECT title FROM draws")["title"], "Wartung")
+        with self.assertRaises(LookupError):
+            self.db.get("SELECT * FROM draws WHERE id = -1")
+        with self.assertRaises(LookupError):
+            self.s.fetch("ZZZZ")

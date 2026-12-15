@@ -39,12 +39,14 @@ nginx, Apache, systemd, Docker/Caddy und HTTPS: siehe [deploy/README.md](deploy/
 
 ```sh
 python3 -m unittest          # Tests
+ruff check . && mypy         # Stil und Typen (pip install ruff mypy)
 python3 tools/bundle.py      # baut dist/auslosung.py
 BASE=http://127.0.0.1:8770 node tests/e2e/flow.js   # Browser-Test (Playwright), Server dazu starten
 python3 tools/loadtest.py    # Lasttest mit echten Event-Streams (Server mit --proxy starten)
 ```
 
-`auslosung/game` ist die Spiellogik (rein bzw. mit SQLite), `auslosung/web` Vorlagen und Frontend
+`auslosung/game` ist die Spiellogik (rein bzw. mit SQLite), `routes.py` die Routentabelle, `handler.py` die HTTP-Mechanik,
+`app.py` der Zustand für alle Geräte samt Versand, `auslosung/web` Vorlagen und Frontend
 (ES-Module, kein Build-Schritt), `auslosung/migrations` das Schema (`NNNN_name.sql`, Nummern nie ändern).
 
 ## Lizenz

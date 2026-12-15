@@ -8,6 +8,22 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 - **Release-Workflow:** Ein Release lässt sich jetzt ohne eigenen Rechner in GitHub auslösen (Actions → Build → Run workflow,
   Tag eintragen). Der Workflow prüft, dass der Tag zur Version passt, legt Tag und Vorabversion an oder hängt die Datei an ein
   bestehendes Release. Ein Fehler bei Python 3.13 bricht 3.10 nicht mehr ab.
+- **Routen als Tabelle:** Die langen If-Ketten in `do_GET`, `do_POST`, `action` und `admin_route` (zusammen über 100 Zweige)
+  sind einer Routentabelle gewichen (`routing.py`, `routes.py`). Host- und Verwaltungsaktionen sind Tabellen kleiner Funktionen,
+  Fehler werden an einer Stelle in Statuscodes übersetzt. `handler.py` enthält nur noch die HTTP-Mechanik.
+- **`App.public` zerlegt:** Komplexität von 35 auf 10. Die Ausgabe ist für alle Spielzustände unverändert.
+- **Ein Hintergrund-Thread statt eines Timer-Threads pro Meldung** für Versand und Zeitplan. Weniger Threads und
+  SQLite-Verbindungen unter Last. SQLite-Verbindungen der Anfrage-Threads werden beim Ende der Verbindung geschlossen.
+- **Datenbank:** `Database` bietet `vacuum()`, `backup_to()`, `backup_bytes()`, `open_readonly()` und `get()`. Niemand greift
+  mehr von außen auf `_write_lock` oder `conn` zu.
+- **`cli.py`:** In `parse_args`, `build_app`, `banner` und `main` getrennt. `Handler.bound_to(app)` ersetzt das Setzen eines
+  Klassenattributs.
+- **Typen:** mypy meldet keinen Fehler mehr (vorher 36). `Draws.fetch`, `Database.get` und `Tx.get` für Zeilen, die es geben muss.
+
+### Hinzugefügt
+- **CI:** Eigene Jobs für ruff, mypy, Abdeckung (Untergrenze 85 %), JavaScript-Syntax und den Browser-Test.
+- **Tests:** 74 statt 39. Alle Routen inklusive Verwaltung über echtes HTTP, Zustandsaufbau, Versand und Zeitplan, CLI, Router,
+  Datenbankwartung. Abdeckung von 78 % auf 95 %.
 
 ## [0.1.0a4] – 2026-12-15
 

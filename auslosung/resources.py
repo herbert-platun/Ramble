@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 try:
-    from ._bundle import FILES as _FILES          # nur in der gebündelten Fassung vorhanden
+    from ._bundle import FILES as _FILES  # nur in der gebündelten Fassung vorhanden
 except ImportError:
     _FILES = None
 
@@ -26,12 +26,12 @@ def _clean(rel: str) -> str | None:
 
 def read(rel: str) -> bytes | None:
     """Inhalt von `rel` (relativ zum Paket), None wenn es die Datei nicht gibt."""
-    rel = _clean(rel)
-    if rel is None:
+    clean = _clean(rel)
+    if clean is None:
         return None
     if _FILES is not None:
-        return _FILES.get(rel)
-    path = (ROOT / rel).resolve()
+        return _FILES.get(clean)
+    path = (ROOT / clean).resolve()
     if ROOT not in path.parents or not path.is_file():
         return None
     return path.read_bytes()

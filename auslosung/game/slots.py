@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 import random
 from functools import lru_cache
+from typing import Any
 
 COLS, ROWS = 5, 3
 CELLS = [(c, r) for c in range(COLS) for r in range(ROWS)]
@@ -121,9 +122,12 @@ def is_name(v) -> bool:
 def roll_grid(rng: random.Random, ids: list[int]) -> list[list]:
     """grid[spalte][zeile]: Name (int) oder Sonderzelle (str)."""
     sh, sv = stickiness(len(ids))
-    grid = [[None] * ROWS for _ in range(COLS)]
+    grid: list[list[Any]] = [[None] * ROWS for _ in range(COLS)]
     for c in range(COLS):
         for r in range(ROWS):
+            v: Any
+            left: Any
+            up: Any
             x = rng.random()
             if x < P_WILD:
                 v = WILD
@@ -271,7 +275,8 @@ def play_round(rng: random.Random, ids: list[int], totals: dict[int, int] | None
     totals: Punkte aus den Runden davor. Liefert {spins, pts, winner, leader?, lot?}.
     """
     totals = dict(totals or {})
-    spins, pts = [], {}
+    spins: list[dict[str, Any]] = []
+    pts: dict[int, int] = {}
     while True:
         s = play_spin(rng, ids)
         spins.append(s)
@@ -290,7 +295,7 @@ def play_round(rng: random.Random, ids: list[int], totals: dict[int, int] | None
             spins[-1]["lot"] = {"ids": pool, "id": lot}
             break
         s["again"] = "tie" if lead else "blank"
-    out = {"spins": spins, "pts": pts}
+    out: dict[str, Any] = {"spins": spins, "pts": pts}
     lead = leaders(pts)
     out["winner"] = lead[0] if len(lead) == 1 else None
     if final:
@@ -355,7 +360,7 @@ def timeline(result: dict, final: bool) -> int:
     """Schreibt Zeitpunkte in jeden Spin (spin["t"]) und liefert die Dauer der Runde."""
     t = 0
     for s in result["spins"]:
-        tm = {"at": t, "lever": LEVER}
+        tm: dict[str, Any] = {"at": t, "lever": LEVER}
         stop0 = t + LEVER + REEL_MIN
         stops = [stop0 + c * REEL_STAGGER for c in range(COLS)]
         if s["tease"]:

@@ -16,12 +16,25 @@ from __future__ import annotations
 
 import json
 import secrets
+from typing import Any
 
 from ..db import Database
 from . import slots
 from .plinko import plinko_duration, plinko_path, plinko_shape
-from .rules import (CALLS, CODE_ALPHABET, DURATION, LOCK, MODES, SLOT_BREAK, SLOT_CALLS, START_CHIPS, TIP_BONUS,
-                    DrawError, clean_name, now_ms)
+from .rules import (
+    CALLS,
+    CODE_ALPHABET,
+    DURATION,
+    LOCK,
+    MODES,
+    SLOT_BREAK,
+    SLOT_CALLS,
+    START_CHIPS,
+    TIP_BONUS,
+    DrawError,
+    clean_name,
+    now_ms,
+)
 
 FAR = 6 * 3600 * 1000       # vorläufiges Ende einer Slot-Session, bis die letzte Runde feststeht
 UNSAVED_TTL = 12 * 3600 * 1000   # so lange bleibt ein ungespeicherter Tisch ohne Aktivität
@@ -83,10 +96,17 @@ class Draws:
                                " VALUES (?,?,NULL,?,?,?)", did, m["name"], t, START_CHIPS, m["id"])
                 tx.execute("UPDATE groups SET used_at = ? WHERE id = ?", t, group["id"])
                 self._store_skins(tx, did)
-        return self.get(code)
+        return self.db.get("SELECT * FROM draws WHERE code = ?", code)
 
     def get(self, code: str) -> dict | None:
         return self.db.one("SELECT * FROM draws WHERE code = ?", (code or "").upper())
+
+    def fetch(self, code: str) -> dict:
+        """Wie get(), aber der Tisch muss existieren (sonst LookupError)."""
+        draw = self.get(code)
+        if draw is None:
+            raise LookupError("Diesen Tisch gibt es nicht")
+        return draw
 
     def recent(self) -> list[dict]:
         """Gespeicherte Tische für die Startseite. Ungespeicherte tauchen dort nicht auf."""
@@ -110,7 +130,7 @@ class Draws:
     def set_mode(self, draw: dict, mode: str) -> None:
         if mode not in MODES:
             raise DrawError("Unbekannte Art der Ziehung")
-        self._not_drawing(draw)
+        self.ensure_idle(draw)
         with self.db.transaction() as tx:
             if mode != "slots":        # Einsätze gibt es nur bei Slots, Tipps nur sonst
                 self._refund_wagers(tx, draw)
@@ -122,7 +142,7 @@ class Draws:
         rounds = int(rounds)
         if rounds not in slots.SESSION_ROUNDS:
             raise DrawError("1, 3, 5 oder 7 Runden")
-        self._not_drawing(draw)
+        self.ensure_idle(draw)
         self.db.execute("UPDATE draws SET rounds = ? WHERE id = ?", rounds, draw["id"])
 
     # -- Gruppen ------------------------------------------------------------
@@ -145,7 +165,7 @@ class Draws:
         name = clean_group(name)
         t = now_ms()
         with self.db.transaction() as tx:
-            draw = tx.one("SELECT * FROM draws WHERE id = ?", draw["id"])
+            draw = tx.get("SELECT * FROM draws WHERE id = ?", draw["id"])
             entrants = self._entrants(tx, draw)
             if not entrants:
                 raise DrawError("Erst Namen eintragen, dann speichern")
@@ -192,7 +212,7 @@ class Draws:
                 raise DrawError(f"„{same['name']}“ ist schon {'mit einem Handy dabei' if same['token'] else 'im Topf'}")
             if same:
                 tx.execute("UPDATE entrants SET token = ? WHERE id = ?", secrets.token_urlsafe(24), same["id"])
-                return tx.one("SELECT * FROM entrants WHERE id = ?", same["id"]) | {"claimed": True}
+                return tx.get("SELECT * FROM entrants WHERE id = ?", same["id"]) | {"claimed": True}
             if tx.value("SELECT COUNT(*) FROM entrants WHERE draw_id = ?", draw["id"]) >= 200:
                 raise DrawError("Der Topf ist voll")
             gid = tx.value("SELECT group_id FROM draws WHERE id = ?", draw["id"])
@@ -201,15 +221,15 @@ class Draws:
                             draw["id"], name, None if by_host else secrets.token_urlsafe(24), now_ms(), START_CHIPS,
                             member or None)
             self._store_skins(tx, draw["id"])
-            return tx.one("SELECT * FROM entrants WHERE id = ?", eid)
+            return tx.get("SELECT * FROM entrants WHERE id = ?", eid)
 
     def by_token(self, draw: dict, token: str | None) -> dict | None:
         if not token:
             return None
         return self.db.one("SELECT * FROM entrants WHERE token = ? AND draw_id = ?", token, draw["id"])
 
-    def remove(self, draw: dict, entrant_id: int) -> None:
-        self._not_drawing(draw)
+    def remove(self, draw: dict, entrant_id: Any) -> None:
+        self.ensure_idle(draw)
         eid = int(entrant_id)
         with self.db.transaction() as tx:
             self._store_skins(tx, draw["id"])      # alle anderen behalten ihr Symbol
@@ -282,7 +302,7 @@ class Draws:
     def tip(self, draw: dict, me: dict, entrant_id) -> dict:
         """Glücksrad und Plinko: kostenloser Tipp. Richtig getippt bringt TIP_BONUS Chips."""
         with self.db.transaction() as tx:
-            draw = tx.one("SELECT * FROM draws WHERE id = ?", draw["id"])
+            draw = tx.get("SELECT * FROM draws WHERE id = ?", draw["id"])
             if draw["mode"] == "slots":
                 raise DrawError("Bei Slots wird mit Chips gesetzt")
             pool = self._window(tx, draw)
@@ -292,7 +312,7 @@ class Draws:
             tx.execute("UPDATE entrants SET tip_id = ? WHERE id = ?", eid, me["id"])
             return {"on": eid}
 
-    def wager(self, draw: dict, me: dict, stakes: dict) -> dict:
+    def wager(self, draw: dict, me: dict, stakes: dict | None) -> dict:
         """Slots: setzt alle eigenen Einsätze der nächsten Runde auf einmal ({name_id: chips})."""
         try:
             if not isinstance(stakes or {}, dict):
@@ -301,7 +321,7 @@ class Draws:
         except (TypeError, ValueError):
             raise DrawError("Ungültiger Einsatz") from None
         with self.db.transaction() as tx:
-            draw = tx.one("SELECT * FROM draws WHERE id = ?", draw["id"])
+            draw = tx.get("SELECT * FROM draws WHERE id = ?", draw["id"])
             if draw["mode"] != "slots":
                 raise DrawError("Einsätze gibt es nur bei Slots")
             pool = self._window(tx, draw)
@@ -326,7 +346,7 @@ class Draws:
 
     def reset_bank(self, draw: dict) -> None:
         """Neues Spiel: alle Konten zurück auf Start, Tipps und Einsätze weg."""
-        self._not_drawing(draw)
+        self.ensure_idle(draw)
         with self.db.transaction() as tx:
             tx.execute("DELETE FROM wagers WHERE entrant_id IN (SELECT id FROM entrants WHERE draw_id = ?)", draw["id"])
             tx.execute("UPDATE entrants SET chips = ?, stake = 0, tip_id = NULL, streak = 0 WHERE draw_id = ?",
@@ -361,7 +381,7 @@ class Draws:
             t = now_ms()
             if last and last["ends_at"] > t:
                 raise DrawError("Es wird gerade gezogen")
-            draw = tx.one("SELECT * FROM draws WHERE id = ?", draw["id"])
+            draw = tx.get("SELECT * FROM draws WHERE id = ?", draw["id"])
             picked = self._picked(tx, draw["id"])
             everyone = self._entrants(tx, draw)
             pool = [e for e in everyone if e["id"] not in picked]
@@ -369,7 +389,7 @@ class Draws:
                 raise DrawError("Für eine Ziehung braucht es mindestens zwei Namen im Topf")
             mode = draw["mode"]
             slots_ = [e["id"] for e in pool]          # ein Feld pro Name, in Eintragsreihenfolge
-            layout = {"slots": slots_, "names": {e["id"]: e["name"] for e in pool}}
+            layout: dict[str, Any] = {"slots": slots_, "names": {e["id"]: e["name"] for e in pool}}
             calls = (SLOT_CALLS if mode == "slots" else CALLS) if any(e["phone"] for e in everyone) else 0
             locks_at = t + calls
             started_at = locks_at + LOCK
@@ -385,7 +405,7 @@ class Draws:
                               calls=calls, q=slots.quote(len(pool)))
                 ends_at = t + FAR
             else:
-                duration = DURATION.get(mode)
+                duration = DURATION.get(mode, 0)
                 if mode == "plinko":
                     per, rows = plinko_shape(len(slots_))
                     layout.update(per=per, rows=rows)
@@ -399,7 +419,7 @@ class Draws:
                            " VALUES (?,1,?,?,?,?)", pid, t, locks_at, started_at, started_at)
         if not calls:
             self.settle(draw)
-        return self.db.one("SELECT * FROM picks WHERE id = ?", pid)
+        return self.db.get("SELECT * FROM picks WHERE id = ?", pid)
 
     def _due(self, draw: dict) -> bool:
         """Nur lesen (kein Schreibsperre): ist überhaupt etwas zu ziehen? settle() läuft bei jedem Abruf
@@ -506,10 +526,10 @@ class Draws:
 
     def reset(self, draw: dict) -> None:
         """Alle Gezogenen kommen zurück in den Topf."""
-        self._not_drawing(draw)
+        self.ensure_idle(draw)
         self.db.execute("UPDATE picks SET cleared = 1 WHERE draw_id = ?", draw["id"])
 
-    def _not_drawing(self, draw: dict) -> None:
+    def ensure_idle(self, draw: dict) -> None:
         end = self.db.value("SELECT MAX(ends_at) FROM picks WHERE draw_id = ?", draw["id"])
         if end and end > now_ms():
             raise DrawError("Bitte warten, bis die Ziehung vorbei ist")
