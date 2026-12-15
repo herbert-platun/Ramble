@@ -18,10 +18,14 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
   mehr von außen auf `_write_lock` oder `conn` zu.
 - **`cli.py`:** In `parse_args`, `build_app`, `banner` und `main` getrennt. `Handler.bound_to(app)` ersetzt das Setzen eines
   Klassenattributs.
+- **Frontend:** Der Zwischenspeicher `el._h` an DOM-Elementen ist durch `setHtml()` und `changed()` in `core.js` ersetzt
+  (WeakMap statt Eigenschaften an Elementen). Reine Darstellungslogik von Host- und Handy-Seite steht in `pages/host-view.js`
+  und `pages/play-view.js` (Zustand rein, Text oder HTML raus, kein DOM). `fmt` liegt in `core.js` und ist ohne Browser importierbar.
 - **Typen:** mypy meldet keinen Fehler mehr (vorher 36). `Draws.fetch`, `Database.get` und `Tx.get` für Zeilen, die es geben muss.
 
 ### Hinzugefügt
 - **CI:** Eigene Jobs für ruff, mypy, Abdeckung (Untergrenze 85 %), JavaScript-Syntax und den Browser-Test.
+- **JavaScript-Tests:** `node --test tests/js/*.test.js` prüft Hilfen aus `core.js` und die neuen Ansichtsmodule (19 Tests), läuft in der CI.
 - **Tests:** 74 statt 39. Alle Routen inklusive Verwaltung über echtes HTTP, Zustandsaufbau, Versand und Zeitplan, CLI, Router,
   Datenbankwartung. Abdeckung von 78 % auf 95 %.
 

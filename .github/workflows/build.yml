@@ -38,6 +38,8 @@ jobs:
           for f in $(find auslosung/web/static -name '*.js' -not -path '*/vendor/*'); do
             node --input-type=module --check < "$f" || { echo "Syntaxfehler: $f"; exit 1; }
           done
+      - name: JavaScript-Tests
+        run: node --test tests/js/*.test.js
 
   e2e:
     runs-on: ubuntu-latest

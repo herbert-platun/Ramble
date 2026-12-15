@@ -6,11 +6,12 @@
 // Alles hier ist Dekoration; ohne WebGL oder mit reduzierter Bewegung läuft
 // die Seite genauso, nur ruhiger.
 
+import { fmt } from "./core.js";
 export const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export const fmt = (n) => Math.round(n).toLocaleString("de-DE");
+export { fmt };
 
 // ---------------------------------------------------------------------------
 // Hintergrund: Farbstrudel aus verdrehtem Rauschen, in Bändern quantisiert und

@@ -2,9 +2,10 @@
 import { STAGES } from "../stages/index.js";
 import { sound } from "../audio.js";
 import { slotSfx } from "../slot-sfx.js";
-import { MODE_NAMES, api, badgeHtml, chipRanking, esc, live, patch, phaseKey, pickPhase, ranked, segment, serverNow, sessionPoints, signed, stagePhase, store,
+import { api, badgeHtml, chipRanking, esc, changed, live, setHtml, phaseKey, pickPhase, ranked, segment, serverNow, sessionPoints, signed, stagePhase, store,
   sum, syncClock, toast } from "../core.js";
 import { Background, bump, center, countTo, fmt, letters, particles, pop, shake, sleep } from "../fx.js";
+import { breakBetsHtml, boardHtml, emptyBoardText, groupBets, patternsHtml, standingsHtml, statusHtml, statusText, tableSumText, tipBonusHtml } from "./host-view.js";
 import { Lights } from "../lights.js";
 import { buildSlots } from "../stages/stage.js";
 
@@ -305,13 +306,8 @@ export function hostPage() {
   function renderBreak() {
     const el = document.getElementById("breakBets");
     if (!el || !state) return;
-    const who = state.entrants.filter((e) => Object.keys(e.wagers || {}).length);
-    const chips = who.reduce((s, e) => s + sum(e.wagers), 0);
-    const phones = state.entrants.filter((e) => e.phone).length;
-    const html = who.length
-      ? `<b>${who.length}</b> von ${phones} gesetzt · <b>${fmt(chips)}</b> Chips im Spiel`
-      : `Noch keine Einsätze${phones ? ` · ${phones} ${phones === 1 ? "Handy" : "Handys"} dabei` : ""}`;
-    if (el._h !== html) { el.innerHTML = html; el._h = html; bump(el); }
+    const html = breakBetsHtml(state.entrants);
+    if (setHtml(el, html)) bump(el);
   }
 
   function stampOut() {
@@ -327,16 +323,9 @@ export function hostPage() {
     const running = ph && ph !== "done";
     const pool = running ? p.layout.slots.length : inPot().length;
     const mode = running ? p.mode : state.draw.mode;
-    let sub;
-    if (ph === "calls") sub = mode === "slots" ? "Einsätze für diese Runde …" : "Letzte Tipps …";
-    else if (ph === "lock") sub = "Keine Wetten mehr";
-    else if (ph === "spin") sub = mode === "slots" ? "Die Walzen laufen …" : "Es wird gezogen …";
-    else if (pool < 2) sub = pool ? "Noch ein Name fehlt" : "Der Topf ist noch leer";
-    else if (mode === "slots") sub = `${pool} Namen · ${state.draw.rounds === 1 ? "ein Spin" : `${state.draw.rounds} Runden`}`;
-    else sub = `${pool} Namen im Topf · richtiger Tipp +${state.rules.tip}`;
-    // Bei Slots steht die Art schon auf der Laufschrift des Automaten
-    const html = `${mode === "slots" ? "" : `<span class="tag">${MODE_NAMES[mode]}</span>`}<span class="sub">${sub}</span>`;
-    if ($("status")._h !== html) { $("status").innerHTML = html; $("status")._h = html; }
+    const sub = statusText({ phase: ph, mode, pool, rounds: state.draw.rounds, tip: state.rules.tip });
+    const html = statusHtml(mode, sub);
+    setHtml($("status"), html);
     $("status").hidden = !$("result").hidden;
   }
 
@@ -467,31 +456,14 @@ export function hostPage() {
   // Rechts oben: Tipp-Bonus oder Session-Stand
   function renderSide() {
     const el = $("side");
-    let html;
     const p = showingPick();
-    if (isSlots()) {
-      const live = p?.mode === "slots" && stage?.standings;
-      const pts = live ? ranked(stage.standings()) : [];
-      standVersion = stage?.version ?? -1;
-      if (live) {
-        const r = segment(p);
-        html = `<p class="label">${p.layout.rounds > 1 ? `Runde ${r?.n ?? 1} von ${p.layout.rounds}` : "Ein Spin"}</p>
-          ${pts.length ? `<ol class="standings">${pts.slice(0, 5).map(([id, v]) => `<li data-id="${id}">${badgeHtml(skinOf(id))}<span class="nm">${esc(nameOf(id))}</span><span class="pts">${fmt(v)}</span></li>`).join("")}</ol>`
-            : `<p class="jp-note" style="margin-top:.6rem">Noch keine Punkte. Wer zuerst ein Muster trifft, führt.</p>`}`;
-      } else {
-        const pay = state.rules.pay;
-        const rows = [["row3", "Dreier"], ["col", "Säule · Schräge"], ["row4", "Vierer"], ["vee", "Tal · Gipfel"], ["row5", "Fünfer"], ["ring", "Auge"], ["full", "Volles Haus"]];
-        const v = Object.fromEntries((pay?.rows || []).map(([k, , pts]) => [k, pts]));
-        html = `<p class="label">Muster</p>
-          <dl class="paytable">${rows.map(([k, label]) => `<dt>${label}</dt><dd>${v[k] ?? ""}</dd>`).join("")}</dl>
-          <p class="specials"><span>${badgeHtml(["star", 1])}Joker</span><span>${badgeHtml(["mult", 4])}Faktor</span><span>${badgeHtml(["snakeeyes", 0])}3× Pleite</span></p>`;
-      }
-    } else {
-      const tips = state.entrants.filter((e) => e.on).length;
-      html = `<p class="label">Tipp-Bonus</p><p class="jp big">+${fmt(state.rules.tip)}</p>
-        <p class="jp-note">${tips ? `${tips} ${tips === 1 ? "Tipp" : "Tipps"} abgegeben` : "Wer auf dem Handy richtig tippt, bekommt Chips. Kostet nichts."}</p>`;
-    }
-    if (el._h !== html) { el.innerHTML = html; el._h = html; }
+    const live = isSlots() && p?.mode === "slots" && stage?.standings;
+    standVersion = stage?.version ?? -1;
+    let html;
+    if (!isSlots()) html = tipBonusHtml(state.rules.tip, state.entrants.filter((e) => e.on).length);
+    else if (!live) html = patternsHtml(state.rules.pay);
+    else html = standingsHtml({ round: segment(p)?.n, rounds: p.layout.rounds, standings: ranked(stage.standings()), nameOf, skinOf });
+    setHtml(el, html);
   }
 
   // ---------------------------------------------------------------------------
@@ -515,30 +487,13 @@ export function hostPage() {
   function renderBoard() {
     const bets = currentBets();
     const slots = isSlots();
-    const by = new Map();
-    for (const b of bets) {
-      const t = by.get(b.on) || { on: b.on, total: 0, n: 0, who: [], hit: false };
-      t.total += b.stake; t.n++; t.who.push(nameOf(b.by)); t.hit ||= b.hit; by.set(b.on, t);
-    }
-    const rows = [...by.values()].sort((a, b) => b.total - a.total || b.n - a.n);
-    const sum = rows.reduce((s, r) => s + r.total, 0);
-    $("tableSum").textContent = slots ? (sum ? fmt(sum) : "") : (bets.length ? `${bets.length} ${bets.length === 1 ? "Tipp" : "Tipps"}` : "");
-    const max = (slots ? rows[0]?.total : rows[0]?.n) || 1;
-    const done = pickPhase(showingPick()) === "done";
+    const rows = groupBets(bets, nameOf);
+    $("tableSum").textContent = tableSumText(slots, sum(rows.map((r) => r.total)), bets.length);
     const live = slots && livePay && stagePhase(state.pick) === "spin" ? livePay : null;
     if (live?.base.size) rows.sort((a, b) => (live.base.get(b.on) || 0) - (live.base.get(a.on) || 0));  // Treffer nach oben
-    const html = rows.length ? rows.slice(0, 7).map((r, i) => {
-      const pay = live?.base.get(r.on);
-      const amt = pay ? `<span class="amt pay">${live.x > 1 ? `<i class="x${live.slam ? " slam" : ""}">×${live.x}</i>` : ""}+${fmt(Math.round(pay * live.x))}</span>` : `<span class="amt">${slots ? fmt(r.total) : r.n}</span>`;
-      return `<li data-key="${r.on}" data-on="${r.on}" class="${(done && r.hit) || pay ? "win" : ""}">
-        <span class="bar" style="width:${((slots ? r.total : r.n) / max) * 100}%"></span>
-        <span class="nm">${slots ? badgeHtml(skinOf(r.on)) : ""}${esc(nameOf(r.on))}</span>${amt}
-        <span class="meta">${i === 0 && rows.length > 1 && !live?.base.size ? `<span class="fav">Favorit · </span>` : ""}${slots ? `${r.n} ${r.n === 1 ? "Einsatz" : "Einsätze"} · ` : ""}${esc(r.who.slice(0, 3).join(", "))}${r.who.length > 3 ? " …" : ""}</span></li>`;
-    }).join("")
-      : `<li data-key="empty" class="empty">${state.entrants.some((e) => e.phone)
-        ? (slots ? "Noch keine Einsätze. Auf dem Handy Chips auf Symbole setzen." : "Noch keine Tipps. Wer kommt dran?")
-        : `Wer mit dem Handy mitmacht, bekommt ${fmt(state.rules.start)} Chips.`}</li>`;
-    if ($("board")._h !== html) { patch($("board"), html); $("board")._h = html; }
+    const empty = emptyBoardText({ anyPhone: state.entrants.some((e) => e.phone), slots, start: state.rules.start });
+    const html = boardHtml({ rows, slots, done: pickPhase(showingPick()) === "done", live, nameOf, skinOf, empty });
+    setHtml($("board"), html, { keyed: true });
   }
 
   /** Neue oder geänderte Tipps und Einsätze: Ticker, Chipgeräusch, schwebende Zahl. */
@@ -586,13 +541,12 @@ export function hostPage() {
   function renderRanks() {
     const players = chipRanking(state.entrants);
     const list = $("ranks");
-    if (!players.length) { list.innerHTML = `<li class="empty">Noch niemand mit Handy dabei.</li>`; shownChips.clear(); list._sig = ""; return; }
+    if (!players.length) { list.innerHTML = `<li class="empty">Noch niemand mit Handy dabei.</li>`; shownChips.clear(); return; }
     const top = players.slice(0, 6);
     const sig = top.map((e) => `${e.id}:${e.name}`).join("|");
-    if (list._sig !== sig) {
+    if (changed(list, sig)) {
       list.innerHTML = top.map((e, i) => `<li data-id="${e.id}" class="${i < 3 ? `m${i + 1}` : ""}"><span class="r">${i + 1}</span>
         <span class="nm">${esc(e.name)}</span><span class="c">${fmt(shownChips.get(e.id) ?? e.total)}</span></li>`).join("");
-      list._sig = sig;
     }
     for (const e of top) {
       const li = list.querySelector(`li[data-id="${e.id}"]`), el = li?.querySelector(".c");
@@ -615,7 +569,7 @@ export function hostPage() {
     $("potCount").textContent = state.entrants.length ? (running ? state.pick.layout.slots.length : inPot().length) : "";
     if (!state.entrants.length) {
       const html = `<li class="empty">Noch niemand drin. Code scannen oder Namen unten eintragen.</li>`;
-      if (list._h !== html) { list.innerHTML = html; list._h = html; }
+      setHtml(list, html);
       return;
     }
     const html = state.entrants.map((e) => {
@@ -624,10 +578,10 @@ export function hostPage() {
       return `<li class="${out ? "out" : ""}" data-id="${e.id}">${slots ? badgeHtml(e.skin) : ""}${e.phone ? `<i class="phone" title="mit Handy"></i>` : ""}<span class="nm">${esc(e.name)}</span>
         ${hostKey && !running ? `<button class="x" data-id="${e.id}" aria-label="${esc(e.name)} entfernen">×</button>` : ""}</li>`;
     }).join("");
-    if (list._h !== html) {
+    if (changed(list, html)) {
       const had = new Set([...list.querySelectorAll("li[data-id]")].map((li) => li.dataset.id));
       const phones = new Set([...list.querySelectorAll("li[data-id]:has(.phone)")].map((li) => li.dataset.id));
-      list.innerHTML = html; list._h = html;
+      list.innerHTML = html;
       // Nur neue Namen springen herein, und es klackt ein Chip. Wer per Handy seinen Platz übernimmt, blinkt kurz.
       list.querySelectorAll("li[data-id]").forEach((li) => {
         if (had.size && had.has(li.dataset.id)) {

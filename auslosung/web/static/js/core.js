@@ -81,6 +81,26 @@ function morph(a, b) {
   return a;
 }
 
+const shown = new WeakMap();
+
+/** true, wenn sich der Schlüssel seit dem letzten Aufruf für dieses Element geändert hat. */
+export function changed(el, key) {
+  if (shown.get(el) === key) return false;
+  shown.set(el, key);
+  return true;
+}
+
+/** HTML nur setzen, wenn es sich geändert hat (sonst flackern Übergänge und Animationen).
+ *  keyed: Einträge mit data-key bleiben bestehen und werden nur angepasst, siehe patch().
+ *  Gibt zurück, ob etwas gesetzt wurde. */
+export function setHtml(el, html, { keyed = false } = {}) {
+  if (!changed(el, html)) return false;
+  if (keyed) patch(el, html); else el.innerHTML = html;
+  return true;
+}
+
+export const fmt = (n) => Math.round(n).toLocaleString("de-DE");
+
 export function toast(msg, ms = 2800) {
   let el = document.querySelector(".toast");
   if (!el) {

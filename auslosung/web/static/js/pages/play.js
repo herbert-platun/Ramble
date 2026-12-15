@@ -4,9 +4,10 @@
 // Slots: Chips auf beliebig viele Symbole, je Runde neu. Jedes Muster eines
 // Symbols zahlt Einsatz × Musterpunkte × Faktor × Quote.
 import { STAGES } from "../stages/index.js";
+import { leadersHtml, paytableHtml, verdictView, winbarHtml, winbarModel } from "./play-view.js";
 import { sound } from "../audio.js";
 import { slotSfx } from "../slot-sfx.js";
-import { api, chipRanking, esc, live, patch, phaseKey, ranked, segment, serverNow, signed, skinClass, skinHtml, stagePhase, store, sum,
+import { api, chipRanking, esc, live, setHtml, phaseKey, segment, serverNow, skinClass, stagePhase, store, sum,
   syncClock, toast } from "../core.js";
 import { Background, bump, center, countTo, fmt, particles, pop, shake, sleep } from "../fx.js";
 
@@ -170,7 +171,7 @@ export function playPage() {
     } else {
       html = `<div class="b info"><span>Tipp <b>kostenlos</b> auf einen Namen. Liegst du richtig, gibt es <b>+${fmt(state.rules.tip)}</b> Chips.</span></div>`;
     }
-    if ($("banner")._h !== html) { $("banner").innerHTML = html; $("banner")._h = html; drainBar(); }
+    if (setHtml($("banner"), html)) drainBar();
   }
 
   /** Zeitbalken der Einsatzpause, jedes Bild nachgeführt. */
@@ -253,7 +254,7 @@ export function playPage() {
         <span class="heat"><i style="width:${((e.backers || 0) / max) * 100}%"></i></span>
       </button>`;
     }).join("") : `<p class="note">Noch ist der Topf leer.</p>`;
-    if (c._h !== html) { patch(c, html); c._h = html; }
+    setHtml(c, html, { keyed: true });
     c.classList.toggle("locked", !open);
   }
 
@@ -286,7 +287,7 @@ export function playPage() {
           <span class="calc" title="Jedes Muster zahlt Einsatz × Punkte × Quote"><span class="bx s">${fmt(st)}</span><span class="op">×</span><span class="bx q">Pkt</span>${q ? `<span class="op">×</span><span class="bx m">${dec(q)}</span>` : ""}</span>`;
       }
     }
-    if ($("slipLine")._h !== html) { $("slipLine").innerHTML = html; $("slipLine")._h = html; }
+    setHtml($("slipLine"), html);
     if (sl && stagePhase(state.pick) === "calls") renderBanner();
   }
 
@@ -299,33 +300,17 @@ export function playPage() {
 
   /** Bestenliste: wer am Tisch die meisten Chips hat (Einsätze zählen mit). Top 5, dazu der eigene Platz. */
   function renderLeaders() {
-    const players = chipRanking(state.entrants);
+    const html = leadersHtml(state.entrants, state.me.id);
     const box = $("leaders");
-    box.hidden = players.length < 2;
-    if (box.hidden) return;
-    const mine = players.findIndex((e) => e.id === state.me.id);
-    const rows = players.slice(0, 5).map((e, i) => [e, i]);
-    if (mine >= 5) rows.push(null, [players[mine], mine]);
-    const html = rows.map((x) => {
-      if (!x) return `<li data-key="gap" class="gap" aria-hidden="true">…</li>`;
-      const [e, i] = x;
-      return `<li data-key="${e.id}" class="${i < 3 ? `m${i + 1}` : ""}${e.id === state.me.id ? " me" : ""}"><span class="r">${i + 1}</span>`
-        + `<span class="nm">${esc(e.name)}${e.id === state.me.id ? " <small>(du)</small>" : ""}</span><span class="c">${fmt(e.total)}</span></li>`;
-    }).join("");
-    if ($("leadersList")._h !== html) { patch($("leadersList"), html); $("leadersList")._h = html; }
+    box.hidden = html === null;
+    if (html !== null) setHtml($("leadersList"), html, { keyed: true });
   }
 
   function renderPaytable() {
     const pay = state.rules.pay, box = $("paytable");
     box.hidden = !slots() || !pay;
     if (box.hidden) return;
-    const html = `<table><thead><tr><th>Muster</th><th>Punkte</th><th>100 Chips bringen</th></tr></thead><tbody>
-      ${pay.rows.map(([, label, v, x]) => `<tr><td>${label}</td><td>${v}</td><td>${fmt(100 * x)}</td></tr>`).join("")}</tbody></table>
-      <p class="pt-note">${skinHtml("W", {}, {})}<span><b>Joker</b> zählt für jedes Symbol.</span></p>
-      <p class="pt-note">${skinHtml("x2", {}, {})}<span><b>Faktor ×2, ×3, ×5</b> vervielfacht den ganzen Spin, wenn ein Muster fällt.</span></p>
-      <p class="pt-note">${skinHtml("N", {}, {})}<span><b>Niete</b> blockiert. Drei Nieten im Bild: Pleite, der Spin zählt nicht.</span></p>
-      <p class="pt-note muted">Quote ${dec(pay.q)} gleicht die Zahl der Namen aus. Gezogen wird, wer am Ende die meisten Punkte hat.</p>`;
-    if ($("paytableBody")._h !== html) { $("paytableBody").innerHTML = html; $("paytableBody")._h = html; }
+    setHtml($("paytableBody"), paytableHtml(pay));
   }
 
   function renderLive() {
@@ -399,49 +384,20 @@ export function playPage() {
 
   /** Gewinnleiste: bisher in dieser Runde + laufender Spin (vor Faktor) × Faktor. */
   function winbar(bump, slam = false, done = false) {
-    const el = $("gain"), now = Math.round(spinBase * spinX), total = gain + now;
+    const el = $("gain"), m = winbarModel({ gain, base: spinBase, x: spinX, done });
     el.hidden = false;
-    el.classList.toggle("hit", total > 0);
+    el.classList.toggle("hit", m.hit);
     el.classList.toggle("done", done);
-    el.innerHTML = `<span class="lbl">${done ? "Gewonnen" : "Dein Gewinn"}<small>${done ? "kommt aufs Konto" : spinX > 1 ? "Faktor zählt für deine Treffer" : "Einsatz × Punkte × Quote"}</small></span>`
-      + (spinX > 1 && !done ? `<span class="x${slam ? " slam" : ""}">×${spinX}</span>` : "")
-      + `<span class="val${bump ? " bump" : ""}">${total ? `+${fmt(total)}` : "0"}</span>`;
+    el.innerHTML = winbarHtml(m, { bump, slam });
   }
   function clearGain() { gain = 0; spinBase = 0; spinX = 1; $("gain").hidden = true; }
 
   function verdict(p) {
-    const v = $("verdict");
-    const isMe = p.winner_id === state.me.id;
-    let body = "", cls = "";
-    if (p.mode === "slots") {
-      const me = String(state.me.id), net = p.payouts?.net?.[me];
-      const pts = p.payouts?.totals?.[me] || 0;
-      if (net !== undefined) {
-        cls = net > 0 ? " hit" : " miss";
-        // Bilanz der Session: was gesetzt wurde, was zurückkam, was bleibt
-        const staked = p.payouts.staked?.[me], won = p.payouts.won?.[me];
-        body = `<p class="head">${net > 0 ? "Im Plus!" : net < 0 ? "Diesmal nicht" : "Plus minus null"}</p>
-          <p class="amt" id="vAmt">${signed(net, fmt)}</p><p class="sub">Chip-Bilanz dieser Session</p>`
-          + (staked !== undefined ? `<p class="sub">Gesetzt ${fmt(staked)} · zurück ${fmt(won)}</p>` : "");
-      }
-      if (pts) body += `<p class="sub">Dein Symbol holte ${fmt(pts)} ${pts === 1 ? "Punkt" : "Punkte"}.</p>`;
-      // Endstand: gezogen ist, wer über alle Runden die meisten Punkte hat
-      const top = ranked(p.payouts?.totals).slice(0, 3);
-      if (top.length) body += `<ol class="v-stand"><li class="h">Punkte über ${p.layout.rounds === 1 ? "den Spin" : `alle ${p.layout.rounds} Runden`}</li>`
-        + top.map(([id, v]) => `<li class="${+id === p.winner_id ? "w" : ""}"><span>${esc(p.layout.names[id] ?? "?")}</span><b>${fmt(v)}</b></li>`).join("") + `</ol>`;
-    } else {
-      const on = p.tips?.[String(state.me.id)];
-      if (on) {
-        const hit = (p.payouts?.hits || []).includes(state.me.id);
-        cls = hit ? " hit" : " miss";
-        body = hit ? `<p class="head">Richtig getippt!</p><p class="amt" id="vAmt">+${fmt(p.payouts.bonus)}</p>`
-          : `<p class="head">Daneben</p><p class="sub">Dein Tipp war ${esc(p.layout.names[String(on)] ?? "?")}.</p>`;
-      }
-    }
-    v.className = "verdict panel" + cls + (isMe ? " me" : "");
-    v.innerHTML = `<p class="k">${isMe ? "Dich hat’s erwischt" : "Gezogen"}</p><p class="nm">${esc(p.winner)}</p>${body}`;
+    const v = $("verdict"), view = verdictView(p, state.me.id);
+    v.className = view.className;
+    v.innerHTML = view.html;
     v.hidden = false;
-    return cls;
+    return view.cls;
   }
 
   async function celebrate(p) {
