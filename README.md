@@ -30,11 +30,18 @@ Optionen: `--port 8000`, `--db auslosung.db`, `--url https://…` (Adresse im QR
 Auf der Startseite erscheinen nur Tische, die am großen Bildschirm gespeichert wurden.
 Ungespeicherte Tische werden nach 12 Stunden ohne Aktivität gelöscht.
 
+## Im Internet betreiben
+
+nginx, Apache, systemd, Docker/Caddy und HTTPS: siehe [deploy/README.md](deploy/README.md). Kurz:
+`RAMBLE_DOMAIN=los.example.org docker compose -f deploy/docker-compose.yml up -d --build`
+
 ## Entwickeln
 
 ```sh
 python3 -m unittest          # Tests
 python3 tools/bundle.py      # baut dist/auslosung.py
+BASE=http://127.0.0.1:8770 node tests/e2e/flow.js   # Browser-Test (Playwright), Server dazu starten
+python3 tools/loadtest.py    # Lasttest mit echten Event-Streams (Server mit --proxy starten)
 ```
 
 `auslosung/game` ist die Spiellogik (rein bzw. mit SQLite), `auslosung/web` Vorlagen und Frontend

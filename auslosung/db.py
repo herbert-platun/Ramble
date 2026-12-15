@@ -41,6 +41,10 @@ class Database:
         self.migrations = MIGRATIONS if migrations is None else migrations
         self._local = threading.local()
         self._write_lock = threading.RLock()
+        # Lesen läuft über Python-Zeilenfabrik und gibt den GIL bei jeder Zeile ab. Laufen mehrere
+        # Threads gleichzeitig, wartet jede Zeile auf die anderen (Konvoi: bis 30-mal langsamer).
+        # Eine kurze Lesesperre hält die Abfragen am Stück; SQLite selbst liest ohnehin in Mikrosekunden.
+        self._read_lock = threading.RLock()
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -61,13 +65,16 @@ class Database:
             self._local.conn = None
 
     def all(self, sql: str, *params: Any) -> list[dict]:
-        return self.conn.execute(sql, params).fetchall()
+        with self._read_lock:
+            return self.conn.execute(sql, params).fetchall()
 
     def one(self, sql: str, *params: Any) -> dict | None:
-        return self.conn.execute(sql, params).fetchone()
+        with self._read_lock:
+            return self.conn.execute(sql, params).fetchone()
 
     def value(self, sql: str, *params: Any) -> Any:
-        row = self.conn.execute(sql, params).fetchone()
+        with self._read_lock:
+            row = self.conn.execute(sql, params).fetchone()
         return None if row is None else next(iter(row.values()))
 
     def execute(self, sql: str, *params: Any) -> sqlite3.Cursor:

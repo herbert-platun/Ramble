@@ -29,10 +29,24 @@ class Client:
         self.code, self.token, self.base = code, token, base
         self.q: queue.Queue = queue.Queue(maxsize=16)
 
+    def send(self, msg: str) -> None:
+        """Jede Nachricht ist ein vollständiger Zustand: ist ein langsames Gerät im Rückstand,
+        fällt der älteste weg, nicht der neueste (sonst bliebe das Gerät auf altem Stand hängen)."""
+        while True:
+            try:
+                self.q.put_nowait(msg)
+                return
+            except queue.Full:
+                try:
+                    self.q.get_nowait()
+                except queue.Empty:
+                    pass
+
 
 class App:
-    def __init__(self, draws: Draws, port: int, public_url: str | None):
+    def __init__(self, draws: Draws, port: int, public_url: str | None, proxy: bool = False):
         self.draws, self.port, self.public_url = draws, port, public_url
+        self.proxy = proxy                       # hinter Reverse Proxy: X-Forwarded-For für Ratenbegrenzung
         self.lan = lan_ip()
         self.clients: set[Client] = set()
         self.lock = threading.Lock()
@@ -40,6 +54,8 @@ class App:
         self.admin_key = ""
         self.admin_lan = False
         self.timers: dict[str, threading.Timer] = {}
+        self.send_lock = threading.Lock()        # Zustand lesen und senden am Stück, sonst überholt ein älterer Stand den neueren
+        self.pending: set[str] = set()           # Tische mit einem schon geplanten Broadcast
 
     def schedule(self, code: str) -> None:
         """Ein Timer pro Tisch auf den nächsten Zeitpunkt, an dem sich etwas ändert
@@ -152,15 +168,41 @@ class App:
             s["me"] = next((e for e in pub["entrants"] if e["id"] == me["id"]), None)
         return s
 
-    def broadcast(self, code: str) -> None:
-        draw = self.draws.get(code)
-        if not draw:
-            return
-        pub = self.public(draw)
+    NOTIFY_DELAY = 0.05
+
+    def notify(self, code: str) -> None:
+        """Wie broadcast(), aber zusammengefasst: viele Aktionen in kurzer Zeit (ein ganzer Raum tippt gleichzeitig)
+        lösen nur einen Versand an alle aus, statt dass jede Aktion an jedes Gerät sendet (Aufwand ~ n²)."""
         with self.lock:
-            targets = [c for c in self.clients if c.code == code]
-        for c in targets:
-            try:
-                c.q.put_nowait(json.dumps(self.personal(pub, draw, c.token, c.base)))
-            except queue.Full:
-                pass
+            if code in self.pending:
+                return
+            self.pending.add(code)
+        timer = threading.Timer(self.NOTIFY_DELAY, self._flush, args=(code,))
+        timer.daemon = True
+        timer.start()
+
+    def _flush(self, code: str) -> None:
+        with self.lock:
+            self.pending.discard(code)
+        try:
+            self.broadcast(code)
+        except Exception as e:                    # ein Fehler im Timer-Thread darf nichts anhalten
+            print(f"! Versand fehlgeschlagen: {e}", flush=True)
+
+    def push(self, c: "Client") -> None:
+        """Aktuellen Zustand nur an ein neu verbundenes Gerät."""
+        with self.send_lock:
+            draw = self.draws.get(c.code)
+            if draw:
+                c.send(json.dumps(self.personal(self.public(draw), draw, c.token, c.base)))
+
+    def broadcast(self, code: str) -> None:
+        with self.send_lock:
+            draw = self.draws.get(code)
+            if not draw:
+                return
+            pub = self.public(draw)
+            with self.lock:
+                targets = [c for c in self.clients if c.code == code]
+            for c in targets:
+                c.send(json.dumps(self.personal(pub, draw, c.token, c.base)))

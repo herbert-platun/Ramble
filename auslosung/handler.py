@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import json
 import queue
+import secrets
 import sys
+import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -16,8 +19,33 @@ from .game.rules import DrawError
 from .web import assets, pages
 
 
+class RateLimit:
+    """Token-Bucket je Schlüssel (IP): `burst` Anfragen sofort, danach `per_sec` pro Sekunde."""
+
+    def __init__(self, burst: float, per_sec: float):
+        self.burst, self.rate = burst, per_sec
+        self.state: dict[str, tuple[float, float]] = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        t = time.monotonic()
+        with self.lock:
+            tokens, last = self.state.get(key, (self.burst, t))
+            tokens = min(self.burst, tokens + (t - last) * self.rate)
+            ok = tokens >= 1
+            self.state[key] = (tokens - 1 if ok else tokens, t)
+            if len(self.state) > 10_000:        # alte, wieder volle Einträge verwerfen
+                self.state = {k: v for k, v in self.state.items() if v[0] < self.burst}
+            return ok
+
+
 class Handler(BaseHTTPRequestHandler):
     app: App
+    # Je IP. Ein ganzer Raum teilt sich oft eine öffentliche Adresse (WLAN, NAT): die Grenzen für Mitspieler
+    # sind darum weit (Hunderte Handys), nur Tische anlegen ist streng. Gröberen Schutz übernimmt der Webserver.
+    writes = RateLimit(burst=600, per_sec=100)
+    creates = RateLimit(burst=10, per_sec=1 / 30)
+    streams = RateLimit(burst=400, per_sec=20)
     server_version = f"Auslosung/{__version__}"
     # Verbindung offen halten, sonst kostet jeder Klick einen neuen Verbindungsaufbau
     protocol_version = "HTTP/1.1"
@@ -29,9 +57,27 @@ class Handler(BaseHTTPRequestHandler):
         super().handle_one_request()
 
     def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
         if self.close_connection:
             self.send_header("Connection", "close")
         super().end_headers()
+
+    def client_ip(self) -> str:
+        """Nur mit --proxy zählt X-Forwarded-For (letzter Eintrag = vom Proxy gesetzt), sonst die Verbindung."""
+        if self.app.proxy:
+            fwd = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+            if fwd:
+                return fwd
+        return self.client_address[0]
+
+    def limited(self, bucket: RateLimit) -> bool:
+        if bucket.allow(self.client_ip()):
+            return False
+        self.close_connection = True
+        self.send_json({"error": "Zu viele Anfragen – bitte kurz warten"}, 429)
+        return True
 
     def log_message(self, fmt, *args):
         if self.command == "POST":
@@ -115,6 +161,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(e)}, 404)
 
     def stream(self, draw: dict, token: str | None):
+        if self.limited(self.streams):
+            return
         c = Client(draw["code"], token, self.base_url())
         self.close_connection = True        # ein Stream hat kein Ende, an dem es weitergehen könnte
         self.send_response(200)
@@ -124,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.app.lock:
             self.app.clients.add(c)
             running = draw["code"] in self.app.timers
-        self.app.broadcast(draw["code"])
+        self.app.push(c)
         if not running:          # z. B. nach einem Neustart mitten in einer Session
             self.app.schedule(draw["code"])
         try:
@@ -149,8 +197,12 @@ class Handler(BaseHTTPRequestHandler):
         if admin_route(self, "POST", parts, {}):
             return
         try:
+            if self.limited(self.writes):
+                return
             data = read_json(self, 10_000)
             if parts == ["api", "draws"]:
+                if self.limited(self.creates):
+                    return
                 d = self.draws.create(data.get("title", ""), data.get("group_id"))
                 return self.send_json({"code": d["code"], "host_key": d["host_key"]})
             if parts == ["api", "groups", "delete"]:
@@ -160,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(HTTPStatus.NOT_FOUND)
             draw = self.draw_or_404(parts[2])
             result = self.action(draw, parts[3], data) or {"ok": True}
-            self.app.broadcast(draw["code"])
+            self.app.notify(draw["code"])
             self.send_json(result)
         except DrawError as e:
             self.send_json({"error": str(e)}, 400)
@@ -183,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "tip":
                 return d.tip(draw, me, data.get("entrant_id"))
             return d.wager(draw, me, data.get("wagers"))
-        if data.get("host_key") != draw["host_key"]:     # ab hier nur der Host
+        if not secrets.compare_digest(str(data.get("host_key") or ""), draw["host_key"]):     # ab hier nur der Host
             raise PermissionError("Nur der Host darf das")
         if action == "add":
             d.join(draw, data.get("name", ""), by_host=True)
@@ -224,4 +276,6 @@ def read_json(handler: BaseHTTPRequestHandler, limit: int) -> dict:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # Standard sind 5 wartende Verbindungen: scannt ein ganzer Raum gleichzeitig den QR-Code, würden sie zurückgesetzt
+    request_queue_size = 512
 

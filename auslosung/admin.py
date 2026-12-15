@@ -206,7 +206,9 @@ def admin_route(handler: "Handler", method: str, parts: list[str], qs: dict) -> 
     if not is_admin:
         return False
     app = handler.app
-    local = handler.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+    # Hinter einem Reverse Proxy kommt jede Anfrage von 127.0.0.1: dann zeigt X-Forwarded-For, dass sie von außen kam.
+    local = (handler.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+             and "X-Forwarded-For" not in handler.headers)
     if not app.admin or (not local and not app.admin_lan):
         handler.send_error(HTTPStatus.NOT_FOUND)
         return True
@@ -274,7 +276,7 @@ def admin_route(handler: "Handler", method: str, parts: list[str], qs: dict) -> 
                     return handler.send_json({"ok": True}) or True
                 else:
                     raise LookupError("Unbekannte Aktion")
-                app.broadcast(draw["code"])          # offene Bildschirme sofort aktualisieren
+                app.notify(draw["code"])             # offene Bildschirme sofort aktualisieren
                 return handler.send_json({"ok": True}) or True
         handler.send_error(HTTPStatus.NOT_FOUND)
     except DrawError as e:

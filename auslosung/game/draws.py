@@ -401,8 +401,22 @@ class Draws:
             self.settle(draw)
         return self.db.one("SELECT * FROM picks WHERE id = ?", pid)
 
+    def _due(self, draw: dict) -> bool:
+        """Nur lesen (kein Schreibsperre): ist überhaupt etwas zu ziehen? settle() läuft bei jedem Abruf
+        und jedem Broadcast; ohne diese Vorprüfung würde jeder davon die Schreibsperre anfassen."""
+        p = self.db.one("SELECT id, mode, locks_at FROM picks WHERE draw_id = ? AND locked = 0"
+                        " ORDER BY id DESC LIMIT 1", draw["id"])
+        if not p:
+            return False
+        if p["mode"] != "slots":
+            return p["locks_at"] <= now_ms()
+        r = self.db.one("SELECT locked, locks_at FROM rounds WHERE pick_id = ? ORDER BY n DESC LIMIT 1", p["id"])
+        return r is None or (not r["locked"] and r["locks_at"] <= now_ms())
+
     def settle(self, draw: dict) -> bool:
         """„Nichts geht mehr“: ziehen und abrechnen, sobald locks_at erreicht ist. Idempotent."""
+        if not self._due(draw):
+            return False
         with self.db.transaction() as tx:
             p = tx.one("SELECT * FROM picks WHERE draw_id = ? AND locked = 0 ORDER BY id DESC LIMIT 1", draw["id"])
             if not p:

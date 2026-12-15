@@ -1,0 +1,14 @@
+# HTTPS-Zertifikat holt Caddy automatisch (Let's Encrypt). Ports 80/443 müssen erreichbar sein.
+{$RAMBLE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy ramble:8000 {
+		flush_interval -1      # Server-Sent Events sofort durchreichen
+		transport http {
+			read_timeout 1h
+		}
+	}
+	# Verwaltung nie über das Internet
+	respond /admin* 404
+	respond /api/admin/* 404
+	respond /static/admin/* 404
+}
