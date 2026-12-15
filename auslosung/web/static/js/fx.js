@@ -1,16 +1,19 @@
-// Effekte: Hintergrund-Shader, Partikel, Wackeln, hochzählende Zahlen (reine Dekoration)
-// =============================================================================
-// Effekte: Hintergrund-Shader, Partikel, Wackeln, Zähler
-// =============================================================================
 // Effekte: Hintergrund-Shader, Partikel, Wackeln, hochzählende Zahlen.
 // Alles hier ist Dekoration; ohne WebGL oder mit reduzierter Bewegung läuft
 // die Seite genauso, nur ruhiger.
 
+import { fmt } from "./core.js";
 export const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export const fmt = (n) => Math.round(n).toLocaleString("de-DE");
+export { fmt };
+
+/** fn(Zeitstempel) in jedem Bild aufrufen. */
+function everyFrame(fn) {
+  const loop = (now) => { requestAnimationFrame(loop); fn(now); };
+  requestAnimationFrame(loop);
+}
 
 // ---------------------------------------------------------------------------
 // Hintergrund: Farbstrudel aus verdrehtem Rauschen, in Bändern quantisiert und
@@ -94,8 +97,7 @@ export class Background {
     };
     addEventListener("resize", resize); resize();
     this.last = performance.now();
-    const loop = (now) => { requestAnimationFrame(loop); this.frame(now); };
-    requestAnimationFrame(loop);
+    everyFrame((now) => this.frame(now));
   }
 
   setPalette(p) {
@@ -127,6 +129,34 @@ export class Background {
 // ---------------------------------------------------------------------------
 const CONFETTI = ["#ffc23d", "#ff3d4f", "#3a8dff", "#45e07f", "#fff1d6", "#ff5fae"];
 const CHIP = ["#ff3d4f", "#3a8dff", "#45e07f", "#ffc23d", "#2b1b3a"];
+const SPARK = ["#fff6d0", "#ffc23d", "#ff9d2e"];
+// Je Art: Farben, Größenbereich, Lebensdauer-Faktor, Luftwiderstand, Schwerkraft. Unbekannte Arten sind Konfetti.
+const KINDS = {
+  confetti: { colors: CONFETTI, size: [5, 10], life: 1, drag: 0.975, gravity: 0.32 },
+  chip: { colors: CHIP, size: [9, 15], life: 1, drag: 0.975, gravity: 0.32 },
+  spark: { colors: SPARK, size: [2, 4], life: 0.35, drag: 0.9, gravity: 0.15 },
+};
+
+// Zeichnet ein Teilchen im verschobenen und gedrehten Koordinatensystem.
+const DRAW = {
+  chip(ctx, p) {
+    const sy = Math.abs(Math.cos(p.flip));
+    ctx.scale(1, Math.max(0.15, sy));
+    ctx.fillStyle = "#120a19"; ctx.beginPath(); ctx.arc(0, 0, p.s + 2, 0, TAU); ctx.fill();
+    ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(0, 0, p.s, 0, TAU); ctx.fill();
+    ctx.strokeStyle = "#fff1d6"; ctx.lineWidth = p.s * 0.22; ctx.setLineDash([p.s * 0.5, p.s * 0.55]);
+    ctx.beginPath(); ctx.arc(0, 0, p.s * 0.72, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  },
+  spark(ctx, p) {
+    ctx.fillStyle = p.c; ctx.fillRect(-p.s, -p.s, p.s * 2, p.s * 2);
+  },
+  confetti(ctx, p) {
+    const sx = Math.cos(p.flip);
+    ctx.scale(sx, 1);
+    ctx.fillStyle = "#120a19"; ctx.fillRect(-p.s / 2 - 1.5, -p.s / 2 - 1.5, p.s + 3, p.s * 0.6 + 3);
+    ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.6);
+  },
+};
 
 class Particles {
   constructor() {
@@ -143,8 +173,7 @@ class Particles {
     };
     addEventListener("resize", resize); resize();
     this.last = performance.now();
-    const loop = (now) => { requestAnimationFrame(loop); this.frame(now); };
-    requestAnimationFrame(loop);
+    everyFrame((now) => this.frame(now));
   }
 
   burst(x, y, { n = 40, kind = "confetti", speed = 9, up = 6, spread = TAU, angle = -Math.PI / 2, size = 1 } = {}) {
@@ -152,11 +181,11 @@ class Particles {
     n = Math.min(n, 400 - this.list.length);
     for (let i = 0; i < n; i++) {
       const a = angle + rand(-spread / 2, spread / 2), v = rand(0.35, 1) * speed;
-      const colors = kind === "chip" ? CHIP : kind === "spark" ? ["#fff6d0", "#ffc23d", "#ff9d2e"] : CONFETTI;
+      const def = KINDS[kind] ?? KINDS.confetti, colors = def.colors;
       this.list.push({
         kind, x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - up * rand(0.3, 1),
-        r: rand(0, TAU), vr: rand(-0.3, 0.3), life: 0, max: rand(1.4, 2.6) * (kind === "spark" ? 0.35 : 1),
-        s: (kind === "chip" ? rand(9, 15) : kind === "spark" ? rand(2, 4) : rand(5, 10)) * size,
+        r: rand(0, TAU), vr: rand(-0.3, 0.3), life: 0, max: rand(1.4, 2.6) * def.life,
+        s: rand(...def.size) * size,
         c: colors[(Math.random() * colors.length) | 0], flip: rand(0, TAU),
       });
     }
@@ -179,27 +208,13 @@ class Particles {
     if (!this.drawn) return;
     this.list = this.list.filter((p) => (p.life += dt / 60) < p.max && p.y < innerHeight + 40);
     for (const p of this.list) {
-      const drag = p.kind === "spark" ? 0.9 : 0.975;
-      p.vx *= drag ** dt; p.vy = p.vy * drag ** dt + (p.kind === "spark" ? 0.15 : 0.32) * dt;
+      const { drag, gravity } = KINDS[p.kind] ?? KINDS.confetti;
+      p.vx *= drag ** dt; p.vy = p.vy * drag ** dt + gravity * dt;
       p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt; p.flip += 0.18 * dt;
       const fade = Math.min(1, (p.max - p.life) * 3);
       ctx.globalAlpha = fade;
       ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
-      if (p.kind === "chip") {
-        const sy = Math.abs(Math.cos(p.flip));
-        ctx.scale(1, Math.max(0.15, sy));
-        ctx.fillStyle = "#120a19"; ctx.beginPath(); ctx.arc(0, 0, p.s + 2, 0, TAU); ctx.fill();
-        ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(0, 0, p.s, 0, TAU); ctx.fill();
-        ctx.strokeStyle = "#fff1d6"; ctx.lineWidth = p.s * 0.22; ctx.setLineDash([p.s * 0.5, p.s * 0.55]);
-        ctx.beginPath(); ctx.arc(0, 0, p.s * 0.72, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
-      } else if (p.kind === "spark") {
-        ctx.fillStyle = p.c; ctx.fillRect(-p.s, -p.s, p.s * 2, p.s * 2);
-      } else {
-        const sx = Math.cos(p.flip);
-        ctx.scale(sx, 1);
-        ctx.fillStyle = "#120a19"; ctx.fillRect(-p.s / 2 - 1.5, -p.s / 2 - 1.5, p.s + 3, p.s * 0.6 + 3);
-        ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.6);
-      }
+      (DRAW[p.kind] ?? DRAW.confetti)(ctx, p);
       ctx.restore();
     }
     ctx.globalAlpha = 1;
@@ -214,8 +229,7 @@ class Shaker {
   constructor() { this.trauma = 0; this.el = null; this.last = performance.now(); }
   attach(el) {
     this.el = el;
-    const loop = (now) => { requestAnimationFrame(loop); this.frame(now); };
-    requestAnimationFrame(loop);
+    everyFrame((now) => this.frame(now));
   }
   add(v) { if (!reduced) this.trauma = Math.min(1, this.trauma + v); }
   frame(now) {

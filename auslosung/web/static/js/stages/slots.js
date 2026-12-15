@@ -7,7 +7,7 @@
 // Serverzeit; Effekte und Töne gibt es nur für Ereignisse, die gerade jetzt
 // passieren. Wer neu lädt, steigt im richtigen Zustand ein, ohne Feuerwerk.
 import { sound } from "../audio.js";
-import { badgeHtml, esc, ranked, serverNow, skinHtml, sum } from "../core.js";
+import { badgeHtml, changed, esc, ranked, serverNow, skinHtml, sum } from "../core.js";
 import { countTo, fmt, reduced } from "../fx.js";
 import { slotSfx } from "../slot-sfx.js";
 import { Stage } from "./stage.js";
@@ -458,8 +458,7 @@ export class SlotStage extends Stage {
     const n = p?.layout.rounds || 0, cur = this.round?.n || (p ? 1 : 0);
     const def = p ? (n > 1 ? `Runde ${cur} / ${n}` : "Ein Spin") : `Slots · ${this.view?.slots.length || 0} Namen`;
     const txt = text || def;
-    if (this.marquee._h === txt + cls + cur) return;
-    this.marquee._h = txt + cls + cur;
+    if (!changed(this.marquee, txt + cls + cur)) return;
     this.marquee.className = `marquee ${cls}`;
     this.marquee.querySelector(".txt").textContent = txt;
     this.marquee.querySelector(".dots").innerHTML = n > 1

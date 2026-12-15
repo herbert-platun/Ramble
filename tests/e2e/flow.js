@@ -59,6 +59,10 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
   check("3 Handys beigetreten", phones.length === 3);
   await host.waitForFunction((n) => n.every((x) => document.body.innerText.includes(x)), names, { timeout: 8000 });
   check("Host sieht alle Namen live", true);
+  // Knöpfe atmen im Takt (beat.js): --pulse und --swing stehen nach kurzer Zeit an den Knöpfen
+  const pulsing = (page) => page.waitForFunction(() => [...document.querySelectorAll(".btn")].some((b) => b.style.getPropertyValue("--pulse") !== ""), null, { timeout: 4000 }).then(() => true, () => false);
+  check("Puls der Knöpfe auf dem großen Bildschirm", await pulsing(host));
+  check("Puls der Knöpfe auf dem Handy", await pulsing(phones[0].page));
   const chips = (await phones[0].page.locator("#chips").innerText()).replace(/\D/g, "");
   check("Startchips vorhanden", +chips === 1000, chips);
   await shot(phones[0].page, "02-handy-beigetreten");

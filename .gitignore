@@ -8,3 +8,9 @@ dist/
 *.db
 *.db-wal
 *.db-shm
+
+# Werkzeuge
+node_modules/
+.coverage
+.mypy_cache/
+.ruff_cache/

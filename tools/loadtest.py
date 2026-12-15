@@ -13,7 +13,6 @@ bis alle Handys den neuen Zustand sehen, sowie Fehler. Nur gegen eigene Server v
 import argparse
 import asyncio
 import json
-import statistics
 import time
 from urllib.parse import urlparse
 
@@ -90,7 +89,6 @@ async def main(a):
     print(f"Eintragen: {len(tokens)}/{a.clients} in {time.perf_counter() - t0:.2f}s")
     await http.post(f"/api/d/{code}/mode", {"host_key": key, "mode": "wheel"}, "10.9.9.9")
 
-    seen: dict[int, tuple[dict, float]] = {}
     last = [None] * len(tokens)
 
     def make(i):

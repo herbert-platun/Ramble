@@ -17,6 +17,47 @@ permissions:
   contents: write
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install ruff mypy coverage
+      - name: Stil und häufige Fehler (ruff)
+        run: ruff check .
+      - name: Typen (mypy)
+        run: mypy
+      - name: Tests mit Abdeckung (Untergrenze in pyproject.toml)
+        run: |
+          coverage run -m unittest
+          coverage report
+      - name: JavaScript-Syntax
+        run: |
+          for f in $(find auslosung/web/static -name '*.js' -not -path '*/vendor/*'); do
+            node --input-type=module --check < "$f" || { echo "Syntaxfehler: $f"; exit 1; }
+          done
+      - name: JavaScript-Tests
+        run: node --test tests/js/*.test.js
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - name: Browser-Test gegen den laufenden Server
+        run: |
+          python -m auslosung --port 8770 --db /tmp/e2e.db &
+          sleep 2
+          BASE=http://127.0.0.1:8770 node tests/e2e/flow.js
+
   build:
     runs-on: ubuntu-latest
     strategy:

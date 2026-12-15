@@ -1,6 +1,7 @@
 """Statische Dateien aus web/static: Typ, ETag und Versionsnummer für Cache-Busting."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import mimetypes
 
@@ -16,7 +17,6 @@ TYPES = {
 }
 
 _cache: dict[str, tuple[bytes, str, str]] = {}
-_version = ""
 
 
 def read(rel: str) -> tuple[bytes, str, str] | None:
@@ -39,15 +39,13 @@ def text(rel: str) -> str:
     return resources.text(f"{STATIC}/{rel}")
 
 
+@functools.cache
 def version() -> str:
     """Kurzer Hash über alle statischen Dateien; hängt als ?v=… an den Adressen."""
-    global _version
-    if not _version:
-        h = hashlib.sha1()
-        for p in resources.files(STATIC):
-            h.update(p.encode() + resources.read(p))
-        _version = h.hexdigest()[:10]
-    return _version
+    h = hashlib.sha1()
+    for p in resources.files(STATIC):
+        h.update(p.encode() + (resources.read(p) or b""))
+    return h.hexdigest()[:10]
 
 
 def url(rel: str) -> str:

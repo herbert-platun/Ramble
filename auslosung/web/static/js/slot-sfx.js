@@ -20,6 +20,7 @@
 //     genau mit dem Zählerstand auf a-Moll landen. Der Groove setzt dort neu ein.
 //   • Walzen: leises Surren und Klicken pro Symbol, Stopp als satter Holz-Klack
 //     mit einem Akkordton, von Walze zu Walze aufsteigend.
+import { mtof, seeded } from "./audio-util.js";
 import { THEME, sound as S } from "./audio.js";
 import * as real from "./slot-real.js";
 
@@ -45,9 +46,7 @@ const LOOP = ["Am", "G", "F", "E"];               // ein Takt je Akkord, wie die
 // Keine Oszillator-Pieptöne: Klack, Ratsche, Saiten und Marimba werden einmal Sample
 // für Sample berechnet (Resonanzen eines Körpers, gezupfte Saite nach Karplus-Strong)
 // und dann nur noch abgespielt.
-const mtof = (m) => 440 * 2 ** ((m - 69) / 12);
 const bufs = new Map();
-function rnd(seed) { let x = (seed * 7919) % 233280; return () => (x = (x * 9301 + 49297) % 233280) / 233280; }
 function render(key, sec, fn) {
   let b = bufs.get(key);
   if (b) return b;
@@ -83,12 +82,12 @@ function modal(d, sr, at, modes, click, clickTau, r) {
 }
 /** Walze schlägt an den Anschlag: dumpfer Körper, Holz und Kunststoff, dann fällt die Sperrklinke. */
 /** Schwerer Schlag (Hebel unten, Faktor, Landung). */
-const THUD = () => render("thud", 0.45, (d, sr) => modal(d, sr, 0, [[56, 0.1, 1], [88, 0.065, 0.6], [150, 0.035, 0.35], [400, 0.012, 0.18], [900, 0.005, 0.1]], 0.3, 0.0015, rnd(77)));
+const THUD = () => render("thud", 0.45, (d, sr) => modal(d, sr, 0, [[56, 0.1, 1], [88, 0.065, 0.6], [150, 0.035, 0.35], [400, 0.012, 0.18], [900, 0.005, 0.1]], 0.3, 0.0015, seeded(77)));
 /** Gezupfte Saite (Karplus-Strong), gestimmt über die Abspielrate. */
 function pluckBuf(m) {
   const sr = S.ctx.sampleRate, N = Math.max(2, Math.round(sr / mtof(m) - 0.5));
   const b = render("pl" + m, m < 50 ? 2.4 : 1.8, (d) => {
-    const r = rnd(m + 101), q = new Float32Array(N), T60 = m < 50 ? 2.2 : Math.max(0.7, 2 - (m - 50) * 0.035);
+    const r = seeded(m + 101), q = new Float32Array(N), T60 = m < 50 ? 2.2 : Math.max(0.7, 2 - (m - 50) * 0.035);
     const g = 10 ** (-3 / (T60 * sr / (N + 0.5)));
     let lp = 0;
     for (let i = 0; i < N; i++) { lp += 0.5 * ((r() * 2 - 1) - lp); q[i] = lp; }   // weicher Anschlag mit dem Daumen
@@ -130,7 +129,7 @@ function strings(t, notes, { vol = 0.04, a = 0.08, dur = 0.5, r = 0.15, lp = 150
 /** Marimba: Holzplatte mit Resonator, für das Anzählen der Felder. */
 const mallet = (m) => render("ml" + m, 0.9, (d, sr) => {
   const f = mtof(m);
-  modal(d, sr, 0, [[f, 0.3, 1], [f * 3.93, 0.05, 0.32], [f * 9.2, 0.012, 0.1], [f * 2, 0.12, 0.06]], 0.12, 0.0007, rnd(m + 300));
+  modal(d, sr, 0, [[f, 0.3, 1], [f * 3.93, 0.05, 0.32], [f * 9.2, 0.012, 0.1], [f * 2, 0.12, 0.06]], 0.12, 0.0007, seeded(m + 300));
 });
 /** Umkehrung: n-mal den tiefsten Ton eine Oktave nach oben, so steigen Akkorde glatt auf. */
 const inv = (v, n) => { const a = [...v].sort((x, y) => x - y); for (let i = 0; i < n; i++) a.push(a.shift() + 12); return a; };

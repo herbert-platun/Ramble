@@ -18,8 +18,7 @@ def make_backup(db: Database, folder: str | Path, keep: int = 7) -> Path:
         if not target.exists():
             break
         t += 0.001
-    with db._write_lock:
-        db.conn.execute("VACUUM INTO ?", (str(target),))
+    db.backup_to(target)
     for old in sorted(folder.glob("auslosung-*.db"))[:-max(1, keep)]:
         old.unlink()
     return target

@@ -386,11 +386,13 @@ if __name__ == "__main__":
 
 class BackupTest(unittest.TestCase):
     def test_backup_is_consistent_and_rotates(self):
-        import sqlite3, tempfile
+        import sqlite3
+        import tempfile
         from pathlib import Path
+
         from auslosung.backup import make_backup
         s, db = fresh()
-        d = s.create("Sicherung")
+        s.create("Sicherung")
         with tempfile.TemporaryDirectory() as tmp:
             files = [make_backup(db, tmp, keep=2) for _ in range(3)]
             left = sorted(Path(tmp).glob("auslosung-*.db"))

@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import tempfile
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from . import resources
+
 
 def load_migrations() -> list[tuple[int, str]]:
     """[(Nummer, SQL)] aus migrations/NNNN_name.sql, aufsteigend sortiert."""
@@ -58,6 +61,35 @@ class Database:
             self._local.conn = conn
         return conn
 
+    # -- Wartung (greift auf die Verbindung zu, damit niemand `_write_lock` von außen anfassen muss) -----
+    def file_size(self) -> int:
+        return Path(self.path).stat().st_size
+
+    def vacuum(self) -> tuple[int, int]:
+        """Datei verkleinern. Gibt (Größe vorher, nachher) zurück."""
+        before = self.file_size()
+        with self._write_lock:
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.conn.execute("VACUUM")
+        return before, self.file_size()
+
+    def backup_to(self, target: str | Path) -> None:
+        """Konsistente Kopie der laufenden Datenbank in eine neue Datei (Leser werden nicht gesperrt)."""
+        with self._write_lock:
+            self.conn.execute("VACUUM INTO ?", (str(target),))
+
+    def backup_bytes(self) -> bytes:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "backup.db"
+            self.backup_to(target)
+            return target.read_bytes()
+
+    def open_readonly(self, timeout: float = 3) -> sqlite3.Connection:
+        """Eigene, nur lesende Verbindung (für freie SQL-Abfragen der Verwaltung)."""
+        conn = sqlite3.connect(f"file:{Path(self.path).resolve()}?mode=ro", uri=True, timeout=timeout)
+        conn.execute("PRAGMA query_only = ON")
+        return conn
+
     def close(self) -> None:
         conn = getattr(self._local, "conn", None)
         if conn is not None:
@@ -71,6 +103,13 @@ class Database:
     def one(self, sql: str, *params: Any) -> dict | None:
         with self._read_lock:
             return self.conn.execute(sql, params).fetchone()
+
+    def get(self, sql: str, *params: Any) -> dict:
+        """Wie one(), aber die Zeile muss es geben (sonst LookupError)."""
+        row = self.one(sql, *params)
+        if row is None:
+            raise LookupError("Eintrag nicht gefunden")
+        return row
 
     def value(self, sql: str, *params: Any) -> Any:
         with self._read_lock:
@@ -132,7 +171,16 @@ class Tx:
         return self.conn.execute(sql, params)
 
     def insert(self, sql: str, *params: Any) -> int:
-        return self.conn.execute(sql, params).lastrowid
+        rowid = self.conn.execute(sql, params).lastrowid
+        assert rowid is not None
+        return rowid
+
+    def get(self, sql: str, *params: Any) -> dict:
+        """Wie one(), aber die Zeile muss es geben (sonst LookupError)."""
+        row = self.one(sql, *params)
+        if row is None:
+            raise LookupError("Eintrag nicht gefunden")
+        return row
 
     def all(self, sql: str, *params: Any) -> list[dict]:
         return self.conn.execute(sql, params).fetchall()

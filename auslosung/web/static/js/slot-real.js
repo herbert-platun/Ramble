@@ -11,12 +11,11 @@
 //
 // Alles wird einmal Sample für Sample berechnet und dann nur abgespielt.
 
+import { mtof, rnd } from "./audio-util.js";
 import { sound as S } from "./audio.js";
 
 let ac, sr, out, cab, hall, jp;
 const BUS = {};
-const R = (a, b) => a + Math.random() * (b - a);
-const mtof = (m) => 440 * 2 ** ((m - 69) / 12);
 
 /** Pegel wie im Labor; der Kompressor der App liegt dahinter. */
 const LEVEL = 0.9;
@@ -70,7 +69,7 @@ function pulseExc(ms) {
 }
 function dense(n, lo, hi, tlo, thi, tilt = 0.5) {
   const m = [];
-  for (let i = 0; i < n; i++) { const f = lo * (hi / lo) ** Math.random(); m.push({ f, tau: R(tlo, thi), g: (f / lo) ** -tilt * R(0.3, 1) }); }
+  for (let i = 0; i < n; i++) { const f = lo * (hi / lo) ** Math.random(); m.push({ f, tau: rnd(tlo, thi), g: (f / lo) ** -tilt * rnd(0.3, 1) }); }
   return m;
 }
 function bank(len, modes, e) {
@@ -118,7 +117,7 @@ function clackArr() {
   const wood = norm(bank(L, dense(22, 170, 1300, 0.02, 0.06, 0.35), pulseExc(1.6)));
   const knock = norm(bank(L, dense(9, 380, 850, 0.035, 0.07, 0), pulseExc(1.2)));
   const latch = norm(bank(L, dense(24, 1800, 9000, 0.005, 0.025, 0.5), noiseExc(0.35)));
-  const ring = norm(bank(L, [{ f: R(2350, 2450), tau: 0.16, g: 1 }, { f: R(3650, 3800), tau: 0.11, g: 0.6 }, { f: R(5600, 5900), tau: 0.07, g: 0.35 }], noiseExc(0.25)));
+  const ring = norm(bank(L, [{ f: rnd(2350, 2450), tau: 0.16, g: 1 }, { f: rnd(3650, 3800), tau: 0.11, g: 0.6 }, { f: rnd(5600, 5900), tau: 0.07, g: 0.35 }], noiseExc(0.25)));
   return mix(L, [[weight, 0.85], [wood, 1], [knock, 0.5], [latch, 0.38], [ring, 0.11], [settle, 0.16, 0.03]]);
 }
 function coinArr() {
@@ -148,7 +147,7 @@ export function prepare() {
   if (prepared || !ready()) return;
   prepared = true;
   const jobs = [];
-  for (let i = 0; i < 16; i++) jobs.push(() => TICKS.push(buf(tickArr(R(0.9, 1.15)))));
+  for (let i = 0; i < 16; i++) jobs.push(() => TICKS.push(buf(tickArr(rnd(0.9, 1.15)))));
   for (let i = 0; i < 4; i++) jobs.push(() => CLK.push(buf(clackArr())));
   jobs.push(() => { NOISE.white = loopNoise(3, false); NOISE.brown = loopNoise(3, true); });
   for (let i = 0; i < 12; i++) jobs.push(() => COINS.push(buf(coinArr())));
@@ -228,8 +227,8 @@ export function pump() {
     if (r.next < now) r.next = now + 0.005;
     while (r.next < now + 0.12) {
       const t = r.next, rate = rateOf(r, t), slow = rate < 10;
-      play(TICKS[(Math.random() * TICKS.length) | 0], t, { vol: RAT.tick * R(0.65, 1) * (slow ? 1.15 : 0.7), rate: R(0.95, 1.05) * (slow ? 0.9 : 1), pan: r.pan + R(-0.05, 0.05), cabW: 0.5, bus: "rat" });
-      r.next += (1 / rate) * R(0.88, 1.12);
+      play(TICKS[(Math.random() * TICKS.length) | 0], t, { vol: RAT.tick * rnd(0.65, 1) * (slow ? 1.15 : 0.7), rate: rnd(0.95, 1.05) * (slow ? 0.9 : 1), pan: r.pan + rnd(-0.05, 0.05), cabW: 0.5, bus: "rat" });
+      r.next += (1 / rate) * rnd(0.88, 1.12);
     }
   }
 }
@@ -281,7 +280,7 @@ function strings(t, notes, { vol = 0.3, a = 0.08, dur = 0.5, r = 0.4, lp = 1500,
 function coinRain(t, n, dur, vol) {
   for (let i = 0; i < n; i++) {
     const u = Math.random(), at = t + dur * (u < 0.7 ? u ** 1.6 : u);
-    play(COINS[(Math.random() * COINS.length) | 0], at, { vol: vol * R(0.3, 1) * (1 - 0.5 * (at - t) / dur), rate: R(0.9, 1.15), pan: R(-0.75, 0.75), cabW: 0.25, hallW: 0.15, bus: "coin" });
+    play(COINS[(Math.random() * COINS.length) | 0], at, { vol: vol * rnd(0.3, 1) * (1 - 0.5 * (at - t) / dur), rate: rnd(0.9, 1.15), pan: rnd(-0.75, 0.75), cabW: 0.25, hallW: 0.15, bus: "coin" });
   }
 }
 const shaker = (t, vol) => play(SHAKE[(Math.random() * SHAKE.length) | 0], t, { vol, pan: 0.3, bus: "perc" });
