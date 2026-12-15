@@ -1,6 +1,6 @@
 // Großer Bildschirm: reine Darstellungslogik (Zustand rein, Text oder HTML raus).
 // Kein DOM, keine Uhr, kein Ton: lässt sich darum ohne Browser testen (tests/js).
-import { MODE_NAMES, badgeHtml, esc, fmt, sum } from "../core.js";
+import { MODE_NAMES, badgeHtml, esc, fmt, ranked, sessionPoints, signed, sum } from "../core.js";
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -93,4 +93,96 @@ export function boardHtml({ rows, slots, done, live, nameOf, skinOf, empty }) {
         <span class="nm">${slots ? badgeHtml(skinOf(r.on)) : ""}${esc(nameOf(r.on))}</span>${amt}
         <span class="meta">${fav}${stakes}${esc(r.who.slice(0, 3).join(", "))}${r.who.length > 3 ? " …" : ""}</span></li>`;
   }).join("");
+}
+
+// -- Einblendungen je Phase ----------------------------------------------------------
+/** Glücksrad und Plinko: letzte Einsätze mit Sekundenzähler. */
+export function callsHtml(secs) {
+  return `<div class="calls"><p class="calls-title big ink">Letzte Einsätze</p>
+          <p class="calls-n big ink">${secs}</p>
+          <p class="calls-sub">Jetzt noch auf dem Handy tippen</p></div>`;
+}
+
+/** Stempel „Keine Wetten mehr". Bei Slots mit mehreren Runden: klar machen, dass danach wieder gewettet wird. */
+export function stampHtml({ slots, round, rounds }) {
+  const n = round ?? 1, more = slots && rounds > 1 && n < rounds;
+  const kick = slots && rounds > 1 ? `<span class="kick">Runde ${n} von ${rounds}</span>` : "";
+  return `<div class="stamp big${slots ? " soft" : ""}">${kick}Keine<br>Wetten mehr${more ? `<span class="next">Nach dieser Runde wieder offen</span>` : ""}</div>`;
+}
+
+/** Bereits gedrehte Runden vor Runde n. */
+export const roundsDone = (p, n) => p.rounds.filter((r) => r.n < n && r.locked && r.result);
+
+/** Pause zwischen den Slot-Runden. Klar in drei Spalten: was war, wie es steht, was jetzt zu tun ist.
+ *  Dazu ein Ring, der die Einsatzzeit abläuft (secs: Sekunden bis zur Sperre), und live, wer schon gesetzt hat. */
+export function breakHtml(p, n, secs) {
+  const of = p.layout.rounds, names = p.layout.names, skins = p.layout.skins || {};
+  const prev = roundsDone(p, n), last = prev[prev.length - 1];
+  const badge = (id) => badgeHtml(skins[id] || ["chip", 5]);
+  const stand = ranked(sessionPoints(prev)).slice(0, 5);
+  const max = stand[0]?.[1] || 1;
+  let recap;
+  if (last) {
+    const pts = ranked(last.result.pts).slice(0, 3);
+    recap = `<h3>Runde ${last.n}</h3>${pts.length
+      ? `<ol>${pts.map(([id, v]) => `<li>${badge(id)}<span class="nm">${esc(names[id] ?? "?")}</span><span class="plus">+${fmt(v)}</span></li>`).join("")}</ol>`
+      : `<p class="none">Kein Muster gefallen</p>`}`;
+  } else {
+    recap = `<h3>So gewinnt man</h3><p class="none">Jedes Muster deines Symbols zahlt Chips aus.<br>Faktoren vervielfachen den Spin.</p>`;
+  }
+  const standing = stand.length
+    ? `<ol class="bars">${stand.map(([id, v]) => `<li style="--w:${(v / max).toFixed(3)}">${badge(id)}<span class="nm">${esc(names[id] ?? "?")}</span><span class="pts">${fmt(v)}</span></li>`).join("")}</ol>`
+    : `<p class="none">Alle starten bei 0 Punkten.<br>Wer nach ${of === 1 ? "dem Spin" : `${of} Runden`} vorne liegt, wird gezogen.</p>`;
+  const steps = Array.from({ length: of }, (_, i) => `<i class="${i + 1 < n ? "done" : i + 1 === n ? "now" : ""}"></i>`).join("");
+  return `<div class="break">
+      <header><p class="kick">${of > 1 ? `Runde ${n} von ${of}` : "Ein Spin"}</p><h2 class="big ink">Einsätze offen</h2><div class="steps">${of > 1 ? steps : ""}</div></header>
+      <div class="break-ring" style="--p:1"><b class="calls-n big ink">${Math.max(0, secs)}</b><small>Sekunden</small></div>
+      <div class="break-cols">
+        <section class="recap">${recap}</section>
+        <section class="stand"><h3>${prev.length ? "Zwischenstand" : "Punkte"}</h3>${standing}</section>
+        <section class="how"><h3>Am Handy</h3>
+          <ol class="howto"><li><span><b>Symbol</b> antippen</span></li><li><span><b>Chips</b> drauflegen</span></li><li><span>Bis zum Ring-Ende ändern</span></li></ol>
+          <p class="bets" id="breakBets"></p></section>
+      </div></div>`;
+}
+
+// -- Ergebnis mit Abrechnung ---------------------------------------------------------
+const nameList = (names, max = 6) => names.slice(0, max).map(esc).join(", ") + (names.length > max ? ` und ${names.length - max} weitere` : "");
+
+/** Zeilen fürs Ergebnis in Show-Reihenfolge: [{html, cls, value, kind, col}].
+ *  col: Spalte (Slots: Punkte | Bilanz), sonst null. nameOf/skinOf lösen Namen-IDs auf. */
+export function resultSpecs(p, nameOf, skinOf) {
+  const rows = [];
+  let col = null;
+  const add = (html, cls, value = 0, kind = "") => rows.push({ html, cls, value, kind, col });
+  if (p.mode === "slots") {
+    col = 0;
+    const totals = ranked(p.payouts?.totals);
+    add(`Punkte über ${p.layout.rounds === 1 ? "den Spin" : `${p.layout.rounds} Runden`}`, "pay-head");
+    totals.slice(0, 3).forEach(([id, v]) => add(`${badgeHtml(skinOf(id))}<span class="who">${esc(nameOf(id))}</span><span class="box pts">${fmt(v)}</span>`, "pay line", v, "pts"));
+    // Bilanz je Spieler: gewonnen − gesetzt über alle Runden. Beste und schlechteste zeigen, nicht nur Gewinner.
+    const net = Object.entries(p.payouts?.net || {}).sort((a, b) => b[1] - a[1]);
+    if (net.length) {
+      col = 1;
+      add("Chip-Bilanz der Session", "pay-head");
+      const shown = net.length > 4 ? [...net.slice(0, 3), net[net.length - 1]] : net;
+      shown.forEach(([id, v]) => add(`<span></span><span class="who">${esc(nameOf(id))}</span><span class="box ${v > 0 ? "win" : "lost"}">${signed(v, fmt)}</span>`,
+        "pay line", v, v > 0 ? "win" : "lost"));
+    }
+    return rows;
+  }
+  const tips = Object.entries(p.tips || {});
+  const hits = (p.payouts?.hits || []).map(nameOf);
+  if (hits.length) add(`<span class="who">Richtig getippt: ${nameList(hits)}</span><span class="box win">+${fmt(p.payouts.bonus)}</span>`, "pay miss", p.payouts.bonus, "win");
+  else if (tips.length) add(`<span class="who">${tips.length === 1 ? "Der Tipp lag" : `Alle ${tips.length} Tipps lagen`} daneben</span><span></span>`, "pay miss", 0, "lost");
+  return rows;
+}
+
+export function resultFootHtml(p) {
+  if (p.mode === "slots") {
+    const t = p.payouts?.totals?.[String(p.winner_id)] ?? 0;
+    return `Meiste Punkte: <b>${fmt(t)}</b>`;
+  }
+  const n = Object.keys(p.tips || {}).length;
+  return n ? plural(n, "Tipp", "Tipps") + " abgegeben" : "";
 }

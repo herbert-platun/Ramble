@@ -2,10 +2,11 @@
 import { STAGES } from "../stages/index.js";
 import { sound } from "../audio.js";
 import { slotSfx } from "../slot-sfx.js";
-import { api, badgeHtml, chipRanking, esc, changed, live, setHtml, phaseKey, pickPhase, ranked, segment, serverNow, sessionPoints, signed, stagePhase, store,
+import { api, badgeHtml, chipRanking, esc, changed, live, setHtml, phaseKey, pickPhase, ranked, segment, serverNow, stagePhase, store,
   sum, syncClock, toast } from "../core.js";
 import { Background, bump, center, countTo, fmt, letters, particles, pop, shake, sleep } from "../fx.js";
-import { breakBetsHtml, boardHtml, emptyBoardText, groupBets, patternsHtml, standingsHtml, statusHtml, statusText, tableSumText, tipBonusHtml } from "./host-view.js";
+import { boardHtml, breakBetsHtml, breakHtml, callsHtml, emptyBoardText, groupBets, patternsHtml, resultFootHtml, resultSpecs, stampHtml,
+  standingsHtml, statusHtml, statusText, tableSumText, tipBonusHtml } from "./host-view.js";
 import { Lights } from "../lights.js";
 import { buildSlots } from "../stages/stage.js";
 
@@ -211,16 +212,14 @@ export function hostPage() {
       lastSecond = null;
       if (p.mode === "slots") {
         stage?.clearOverlay?.(); stage?.renderMarquee?.();
-        box.innerHTML = breakHtml(p, seg);
+        box.innerHTML = breakHtml(p, seg.n, secsLeft(seg));
         renderBreak();
         lights.calls();
         bg.setEnergy(0.3); bg.setGold(0);
         // Musik läuft weiter: Groove der Einsatzpause statt Countdown-Alarm
         if (sound.ctx) { slotSfx.betting(sound.at(seg.locks_at)); if (sound.scene?.name !== "lobby") sound.setScene(null); }
       } else {
-        box.innerHTML = `<div class="calls"><p class="calls-title big ink">Letzte Einsätze</p>
-          <p class="calls-n big ink">${Math.ceil((seg.locks_at - serverNow()) / 1000)}</p>
-          <p class="calls-sub">Jetzt noch auf dem Handy tippen</p></div>`;
+        box.innerHTML = callsHtml(secsLeft(seg));
         lights.calls();
         bg.setEnergy(0.5); bg.setGold(0);
         if (!initial) { if (sound.ctx) sound.setScene("calls", { endAt: sound.at(seg.locks_at) }); shake.add(0.3); }
@@ -229,9 +228,7 @@ export function hostPage() {
       hideResult();
       if (p.mode === "slots") { stage?.clearOverlay?.(); stage?.renderMarquee?.(); }
       // Bei Slots mit mehreren Runden: klar machen, dass nach dem Lauf wieder gewettet wird
-      const n = seg?.n ?? 1, more = p.mode === "slots" && p.layout.rounds > 1 && n < p.layout.rounds;
-      const kick = p.mode === "slots" && p.layout.rounds > 1 ? `<span class="kick">Runde ${n} von ${p.layout.rounds}</span>` : "";
-      box.innerHTML = `<div class="stamp big${p.mode === "slots" ? " soft" : ""}">${kick}Keine<br>Wetten mehr${more ? `<span class="next">Nach dieser Runde wieder offen</span>` : ""}</div>`;
+      box.innerHTML = stampHtml({ slots: p.mode === "slots", round: seg?.n, rounds: p.layout.rounds });
       lights.lock();
       bg.setEnergy(0.2); bg.flash(0.7);
       if (p.mode === "slots" && !initial && sound.ctx && sound.scene?.name === "lobby") slotSfx.betting();   // ohne Handys: Lobby gleitet direkt in die Slots-Musik
@@ -267,40 +264,7 @@ export function hostPage() {
   }
 
   // -- Pause zwischen den Slot-Runden ------------------------------------------------
-  // Klar in drei Spalten: was war, wie es steht, was jetzt zu tun ist. Dazu ein
-  // Ring, der die Einsatzzeit abläuft, und live, wer schon gesetzt hat.
-  function roundsDone(p, n) { return p.rounds.filter((r) => r.n < n && r.locked && r.result); }
-
-  function breakHtml(p, seg) {
-    const n = seg.n, of = p.layout.rounds, names = p.layout.names, skins = p.layout.skins || {};
-    const prev = roundsDone(p, n), last = prev[prev.length - 1];
-    const badge = (id) => badgeHtml(skins[id] || ["chip", 5]);
-    const stand = ranked(sessionPoints(prev)).slice(0, 5);
-    const max = stand[0]?.[1] || 1;
-    let recap;
-    if (last) {
-      const pts = ranked(last.result.pts).slice(0, 3);
-      recap = `<h3>Runde ${last.n}</h3>${pts.length
-        ? `<ol>${pts.map(([id, v]) => `<li>${badge(id)}<span class="nm">${esc(names[id] ?? "?")}</span><span class="plus">+${fmt(v)}</span></li>`).join("")}</ol>`
-        : `<p class="none">Kein Muster gefallen</p>`}`;
-    } else {
-      recap = `<h3>So gewinnt man</h3><p class="none">Jedes Muster deines Symbols zahlt Chips aus.<br>Faktoren vervielfachen den Spin.</p>`;
-    }
-    const standing = stand.length
-      ? `<ol class="bars">${stand.map(([id, v]) => `<li style="--w:${(v / max).toFixed(3)}">${badge(id)}<span class="nm">${esc(names[id] ?? "?")}</span><span class="pts">${fmt(v)}</span></li>`).join("")}</ol>`
-      : `<p class="none">Alle starten bei 0 Punkten.<br>Wer nach ${of === 1 ? "dem Spin" : `${of} Runden`} vorne liegt, wird gezogen.</p>`;
-    const steps = Array.from({ length: of }, (_, i) => `<i class="${i + 1 < n ? "done" : i + 1 === n ? "now" : ""}"></i>`).join("");
-    return `<div class="break">
-      <header><p class="kick">${of > 1 ? `Runde ${n} von ${of}` : "Ein Spin"}</p><h2 class="big ink">Einsätze offen</h2><div class="steps">${of > 1 ? steps : ""}</div></header>
-      <div class="break-ring" style="--p:1"><b class="calls-n big ink">${Math.max(0, Math.ceil((seg.locks_at - serverNow()) / 1000))}</b><small>Sekunden</small></div>
-      <div class="break-cols">
-        <section class="recap">${recap}</section>
-        <section class="stand"><h3>${prev.length ? "Zwischenstand" : "Punkte"}</h3>${standing}</section>
-        <section class="how"><h3>Am Handy</h3>
-          <ol class="howto"><li><span><b>Symbol</b> antippen</span></li><li><span><b>Chips</b> drauflegen</span></li><li><span>Bis zum Ring-Ende ändern</span></li></ol>
-          <p class="bets" id="breakBets"></p></section>
-      </div></div>`;
-  }
+  const secsLeft = (seg) => Math.ceil((seg.locks_at - serverNow()) / 1000);
 
   /** Live: wer in dieser Pause schon gesetzt hat. */
   function renderBreak() {
@@ -334,48 +298,14 @@ export function hostPage() {
   const entrant = (id) => state.entrants.find((e) => e.id === +id);
   const nameOf = (id) => entrant(id)?.name ?? state.pick?.layout.names[String(id)] ?? "?";
   const skinOf = (id) => state.pick?.layout.skins?.[String(id)] ?? entrant(id)?.skin;
-  const list = (names, max = 6) => names.slice(0, max).map(esc).join(", ") + (names.length > max ? ` und ${names.length - max} weitere` : "");
 
-  /** Zeilen fürs Ergebnis: [{el, value, kind, col}] in Show-Reihenfolge. col: Spalte (Slots: Punkte | Bilanz). */
-  function resultRows(p) {
-    const rows = [];
-    let col = null;
-    const add = (html, cls, value = 0, kind = "") => {
-      const el = document.createElement("div");
-      el.className = cls; el.innerHTML = html;
-      rows.push({ el, value, kind, col });
-    };
-    if (p.mode === "slots") {
-      col = 0;
-      const totals = ranked(p.payouts?.totals);
-      add(`Punkte über ${p.layout.rounds === 1 ? "den Spin" : `${p.layout.rounds} Runden`}`, "pay-head");
-      totals.slice(0, 3).forEach(([id, v]) => add(`${badgeHtml(skinOf(id))}<span class="who">${esc(nameOf(id))}</span><span class="box pts">${fmt(v)}</span>`, "pay line", v, "pts"));
-      // Bilanz je Spieler: gewonnen − gesetzt über alle Runden. Beste und schlechteste zeigen, nicht nur Gewinner.
-      const net = Object.entries(p.payouts?.net || {}).sort((a, b) => b[1] - a[1]);
-      if (net.length) {
-        col = 1;
-        add("Chip-Bilanz der Session", "pay-head");
-        const shown = net.length > 4 ? [...net.slice(0, 3), net[net.length - 1]] : net;
-        shown.forEach(([id, v]) => add(`<span></span><span class="who">${esc(nameOf(id))}</span><span class="box ${v > 0 ? "win" : "lost"}">${signed(v, fmt)}</span>`,
-          "pay line", v, v > 0 ? "win" : "lost"));
-      }
-      return rows;
-    }
-    const tips = Object.entries(p.tips || {});
-    const hits = (p.payouts?.hits || []).map(nameOf);
-    if (hits.length) add(`<span class="who">Richtig getippt: ${list(hits)}</span><span class="box win">+${fmt(p.payouts.bonus)}</span>`, "pay miss", p.payouts.bonus, "win");
-    else if (tips.length) add(`<span class="who">${tips.length === 1 ? "Der Tipp lag" : `Alle ${tips.length} Tipps lagen`} daneben</span><span></span>`, "pay miss", 0, "lost");
-    return rows;
-  }
-
-  function resultFoot(p) {
-    if (p.mode === "slots") {
-      const t = p.payouts?.totals?.[String(p.winner_id)] ?? 0;
-      return `Meiste Punkte: <b>${fmt(t)}</b>`;
-    }
-    const n = Object.keys(p.tips || {}).length;
-    return n ? `${n} ${n === 1 ? "Tipp" : "Tipps"} abgegeben` : "";
-  }
+  /** Zeilen fürs Ergebnis als DOM-Elemente: [{el, value, kind, col}] in Show-Reihenfolge. */
+  const resultRows = (p) => resultSpecs(p, nameOf, skinOf).map(({ html, cls, ...rest }) => {
+    const el = document.createElement("div");
+    el.className = cls; el.innerHTML = html;
+    return { el, ...rest };
+  });
+  const resultFoot = resultFootHtml;
 
   /** Ergebniszeile einsetzen, bei Slots in ihre Spalte. */
   function placeRow(box, r) {
