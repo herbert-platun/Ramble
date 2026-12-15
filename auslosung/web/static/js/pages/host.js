@@ -144,18 +144,19 @@ export function hostPage() {
     renderBoard();
   }
 
-  function slotEvent(type, e) {
-    if (["spin", "pattern", "mult", "again"].includes(type)) payEvent(type, e);
-    if (type === "spin") { lights.spin(); bg.setEnergy(0.7); bg.setGold(0); if (e.spin.luck.length) bg.flash(0.4); }
-    else if (type === "stop") { shake.add(0.06); lights.tick(); bg.setEnergy(Math.max(0.2, 0.7 - e.c * 0.1)); }
-    else if (type === "morph") { bg.flash(0.25); lights.tick(); }
-    else if (type === "pattern") {
+  /** Wirkung je Ereignis des Automaten. Gibt es keinen Eintrag, passiert nichts. */
+  const SLOT_FX = {
+    spin: (e) => { lights.spin(); bg.setEnergy(0.7); bg.setGold(0); if (e.spin.luck.length) bg.flash(0.4); },
+    stop: (e) => { shake.add(0.06); lights.tick(); bg.setEnergy(Math.max(0.2, 0.7 - e.c * 0.1)); },
+    morph: () => { bg.flash(0.25); lights.tick(); },
+    pattern: (e) => {
       shake.add(Math.min(0.5, 0.08 + e.p.v * 0.03)); lights.tick(); bg.flash(Math.min(0.5, 0.1 + e.p.v * 0.03));
       const c = center($("stageBox"));
       particles.burst(c.x, c.y, { n: 6 + e.p.v * 2, kind: "spark", speed: 7 + e.p.v * 0.5, up: 2 });
-    } else if (type === "mult") { shake.add(0.35); bg.flash(0.6); lights.reveal(); }
-    else if (type === "bust") { shake.add(0.8); bg.flash(0.2); lights.lock(); }
-    else if (type === "tally") {
+    },
+    mult: () => { shake.add(0.35); bg.flash(0.6); lights.reveal(); },
+    bust: () => { shake.add(0.8); bg.flash(0.2); lights.lock(); },
+    tally: (e) => {
       const tier = e.spin.tier;
       shake.add([0, 0.15, 0.35, 0.6, 1][tier]);
       if (tier >= 2) bg.setGold(tier / 4);
@@ -167,8 +168,14 @@ export function hostPage() {
         lights.reveal();
       }
       renderSide();
-    } else if (type === "again") { shake.add(0.3); lights.calls(); }
-    else if (type === "summary") { bg.setGold(0.15); bg.setEnergy(0.2); lights.idle(); renderSide(); }
+    },
+    again: () => { shake.add(0.3); lights.calls(); },
+    summary: () => { bg.setGold(0.15); bg.setEnergy(0.2); lights.idle(); renderSide(); },
+  };
+
+  function slotEvent(type, e) {
+    if (["spin", "pattern", "mult", "again"].includes(type)) payEvent(type, e);
+    SLOT_FX[type]?.(e);
   }
 
   // ---------------------------------------------------------------------------
@@ -178,89 +185,102 @@ export function hostPage() {
     requestAnimationFrame(loop);
     if (!state) return;
     const p = state.pick, now = stagePhase(p), id = phaseKey(p);
-    if (id !== phaseId) {
-      const from = phase;
-      phase = now; phaseId = id;
-      enterPhase(now, false, from);
-      updateStage();
-      renderControls(); renderEntrants(); renderDrawn(); renderBoard(); renderSide();
-    }
+    if (id !== phaseId) changePhase(now, id);
     const seg = segment(p);
-    if (now === "calls") {
-      $("phase").querySelector(".break-ring")?.style.setProperty("--p",
-        Math.max(0, (seg.locks_at - serverNow()) / Math.max(1, seg.locks_at - seg.calls_at)).toFixed(3));
-      const left = Math.ceil((seg.locks_at - serverNow()) / 1000);
-      if (left !== lastSecond) {
-        lastSecond = left;
-        const n = $("phase").querySelector(".calls-n");
-        if (n) { n.textContent = left; bump(n); }
-        shake.add(left <= 3 ? 0.2 : 0.08);
-      }
-    }
+    if (now === "calls") tickCountdown(seg);
     if (now === "lock" && seg?.locked && serverNow() > seg.started_at - 450) stampOut();
     if (now === "done" && p.id !== dismissed && $("result").hidden && !revealing) showResult(p, false);
     if (stage?.version !== undefined && stage.version !== standVersion) renderSide();
     renderStatus();
   }
 
+  function changePhase(now, id) {
+    const from = phase;
+    phase = now; phaseId = id;
+    enterPhase(now, false, from);
+    updateStage();
+    renderControls(); renderEntrants(); renderDrawn(); renderBoard(); renderSide();
+  }
+
+  /** Ring und Sekundenzähler der Einsatzzeit. */
+  function tickCountdown(seg) {
+    $("phase").querySelector(".break-ring")?.style.setProperty("--p",
+      Math.max(0, (seg.locks_at - serverNow()) / Math.max(1, seg.locks_at - seg.calls_at)).toFixed(3));
+    const left = secsLeft(seg);
+    if (left === lastSecond) return;
+    lastSecond = left;
+    const n = $("phase").querySelector(".calls-n");
+    if (n) { n.textContent = left; bump(n); }
+    shake.add(left <= 3 ? 0.2 : 0.08);
+  }
+
+  /** Was beim Betreten einer Phase passiert (Anzeige, Licht, Ton). e = { ph, p, seg, box, initial, from }.
+   *  initial: Seite wurde mitten in dieser Phase geöffnet, also kein Knall und keine Show. */
+  const ENTER = { calls: enterCalls, lock: enterLock, spin: enterSpin };
+
   function enterPhase(ph, initial, from) {
     const p = state.pick;
-    const box = $("phase");
-    const seg = segment(p);
-    if (ph === "calls") {
-      hideResult();
-      lastSecond = null;
-      if (p.mode === "slots") {
-        stage?.clearOverlay?.(); stage?.renderMarquee?.();
-        box.innerHTML = breakHtml(p, seg.n, secsLeft(seg));
-        renderBreak();
-        lights.calls();
-        bg.setEnergy(0.3); bg.setGold(0);
-        // Musik läuft weiter: Groove der Einsatzpause statt Countdown-Alarm
-        if (sound.ctx) { slotSfx.betting(sound.at(seg.locks_at)); if (sound.scene?.name !== "lobby") sound.setScene(null); }
-      } else {
-        box.innerHTML = callsHtml(secsLeft(seg));
-        lights.calls();
-        bg.setEnergy(0.5); bg.setGold(0);
-        if (!initial) { if (sound.ctx) sound.setScene("calls", { endAt: sound.at(seg.locks_at) }); shake.add(0.3); }
-      }
-    } else if (ph === "lock") {
-      hideResult();
-      if (p.mode === "slots") { stage?.clearOverlay?.(); stage?.renderMarquee?.(); }
-      // Bei Slots mit mehreren Runden: klar machen, dass nach dem Lauf wieder gewettet wird
-      box.innerHTML = stampHtml({ slots: p.mode === "slots", round: seg?.n, rounds: p.layout.rounds });
-      lights.lock();
-      bg.setEnergy(0.2); bg.flash(0.7);
-      if (p.mode === "slots" && !initial && sound.ctx && sound.scene?.name === "lobby") slotSfx.betting();   // ohne Handys: Lobby gleitet direkt in die Slots-Musik
-      sound.lounge(false);
-      sound.tensionStop();
-      if (!initial) {
-        if (p.mode === "slots") slotSfx.lock(); else sound.slam();
-        shake.add(0.35);
-        particles.burst(innerWidth / 2, innerHeight / 2, { n: 24, kind: "spark", speed: 10, up: 0 });
-      }
-    } else if (ph === "spin") {
-      stampOut();
-      lights.spin();
-      sound.lounge(false);
-      // Slots haben eigene Klänge pro Ereignis; die Spin-Musik liefe darüber
-      if (sound.ctx && !sound.scene?.fading) sound.setScene(p.mode === "slots" ? null : "spin");
-      if (initial) box.innerHTML = "";
+    (ENTER[ph] ?? enterIdle)({ ph, p, seg: segment(p), box: $("phase"), initial, from });
+  }
+
+  function enterCalls({ p, seg, box, initial }) {
+    hideResult();
+    lastSecond = null;
+    if (p.mode === "slots") {
+      stage?.clearOverlay?.(); stage?.renderMarquee?.();
+      box.innerHTML = breakHtml(p, seg.n, secsLeft(seg));
+      renderBreak();
+      lights.calls();
+      bg.setEnergy(0.3); bg.setGold(0);
+      // Musik läuft weiter: Groove der Einsatzpause statt Countdown-Alarm
+      if (sound.ctx) { slotSfx.betting(sound.at(seg.locks_at)); if (sound.scene?.name !== "lobby") sound.setScene(null); }
     } else {
-      box.innerHTML = "";
-      sound.tensionStop();
-      sound.rollStop();
-      if (!(ph === "done" && !initial && from && p?.mode === "slots")) slotSfx.end();
-      if (ph === "done" && !initial && from && p.id !== dismissed && settledFor !== p.id) reveal(p);
-      else {
-        if (p) settledFor = p.id;
-        renderRanks();
-        if (ph === "done" && p.id !== dismissed) showResult(p, false);
-        lights.idle(); bg.setEnergy(0); bg.setGold(0);
-        if (entered) sound.lounge(true);
-        sound.tensionStop();
-      }
+      box.innerHTML = callsHtml(secsLeft(seg));
+      lights.calls();
+      bg.setEnergy(0.5); bg.setGold(0);
+      if (!initial) { if (sound.ctx) sound.setScene("calls", { endAt: sound.at(seg.locks_at) }); shake.add(0.3); }
     }
+  }
+
+  function enterLock({ p, seg, box, initial }) {
+    const slots = p.mode === "slots";
+    hideResult();
+    if (slots) { stage?.clearOverlay?.(); stage?.renderMarquee?.(); }
+    box.innerHTML = stampHtml({ slots, round: seg?.n, rounds: p.layout.rounds });
+    lights.lock();
+    bg.setEnergy(0.2); bg.flash(0.7);
+    if (slots && !initial && sound.ctx && sound.scene?.name === "lobby") slotSfx.betting();   // ohne Handys: Lobby gleitet direkt in die Slots-Musik
+    sound.lounge(false);
+    sound.tensionStop();
+    if (initial) return;
+    if (slots) slotSfx.lock(); else sound.slam();
+    shake.add(0.35);
+    particles.burst(innerWidth / 2, innerHeight / 2, { n: 24, kind: "spark", speed: 10, up: 0 });
+  }
+
+  function enterSpin({ p, box, initial }) {
+    stampOut();
+    lights.spin();
+    sound.lounge(false);
+    // Slots haben eigene Klänge pro Ereignis; die Spin-Musik liefe darüber
+    if (sound.ctx && !sound.scene?.fading) sound.setScene(p.mode === "slots" ? null : "spin");
+    if (initial) box.innerHTML = "";
+  }
+
+  /** "done" oder keine Ziehung: Ergebnis zeigen oder, bei frischem Ende, die Abrechnung aufführen. */
+  function enterIdle({ ph, p, box, initial, from }) {
+    const fresh = ph === "done" && !initial && from;
+    box.innerHTML = "";
+    sound.tensionStop();
+    sound.rollStop();
+    if (!(fresh && p?.mode === "slots")) slotSfx.end();
+    if (fresh && p.id !== dismissed && settledFor !== p.id) { reveal(p); return; }
+    if (p) settledFor = p.id;
+    renderRanks();
+    if (ph === "done" && p.id !== dismissed) showResult(p, false);
+    lights.idle(); bg.setEnergy(0); bg.setGold(0);
+    if (entered) sound.lounge(true);
+    sound.tensionStop();
   }
 
   // -- Pause zwischen den Slot-Runden ------------------------------------------------
