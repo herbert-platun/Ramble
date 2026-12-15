@@ -6,6 +6,7 @@
 import { STAGES } from "../stages/index.js";
 import { bannerHtml, cardsHtml, leadersHtml, paytableHtml, slipHtml, verdictView, winbarHtml, winbarModel } from "./play-view.js";
 import { sound } from "../audio.js";
+import { startBeat } from "../beat.js";
 import { slotSfx } from "../slot-sfx.js";
 import { api, chipRanking, live, setHtml, phaseKey, segment, serverNow, stagePhase, store, sum,
   syncClock, toast } from "../core.js";
@@ -15,6 +16,7 @@ import { Background, bump, center, countTo, fmt, particles, pop, shake, sleep } 
 // Seite: Handy
 // =============================================================================
 export function playPage() {
+  startBeat();
   const $ = (id) => document.getElementById(id);
   const code = location.pathname.split("/").pop().toUpperCase();
   const KEY = "tok:" + code;

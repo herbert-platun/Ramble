@@ -1,6 +1,7 @@
 // Seite: Großer Bildschirm. `qrcode` kommt als globales Skript aus vendor/qrcode.js.
 import { STAGES } from "../stages/index.js";
 import { sound } from "../audio.js";
+import { startBeat } from "../beat.js";
 import { slotSfx } from "../slot-sfx.js";
 import { api, badgeHtml, chipRanking, esc, changed, live, setHtml, phaseKey, pickPhase, ranked, segment, serverNow, stagePhase, store,
   sum, syncClock, toast } from "../core.js";
@@ -14,6 +15,7 @@ import { buildSlots } from "../stages/stage.js";
 // Seite: Großer Bildschirm
 // =============================================================================
 export function hostPage() {
+  startBeat();
   const $ = (id) => document.getElementById(id);
   const code = location.pathname.split("/").pop().toUpperCase();
 

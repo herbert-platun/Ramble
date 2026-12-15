@@ -1,6 +1,6 @@
 // Klang: 8-Bit-Klangerzeuger und Musik mit der Web-Audio-API
+import { mtof, rnd } from "./audio-util.js";
 import { serverNow } from "./core.js";
-import { reduced } from "./fx.js";
 
 // =============================================================================
 // Klang: 8-Bit
@@ -25,8 +25,6 @@ import { reduced } from "./fx.js";
 // steigen sie Halbton für Halbton.
 
 const FR = 1 / 60;
-const mtof = (m) => 440 * 2 ** ((m - 69) / 12);
-const rnd = (a, b) => a + Math.random() * (b - a);
 const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28];
 const MINOR_PENTA = [0, 3, 5, 7, 10];
 const CHORD = { m: [0, 3, 7], M: [0, 4, 7], 7: [0, 4, 7, 10] };
@@ -654,59 +652,29 @@ class Chip {
     [57, 64, 69, 76, 81, 88].forEach((m, k) => this.note(t + 0.32 + k * 2 * FR, { m, wave: "25", vol: 0.07, frames: 3 }));
     this.kaching(false, 0.62);
   }
+
+  // -- Puls der Knöpfe ---------------------------------------------------------------
+  // Knöpfe atmen im Takt der Schläge, die gerade wirklich zu hören sind (siehe beat.js).
+  _hit(t, v, out) {
+    if (!this.enabled || (out === this.music && !this.musicOn)) return;
+    this.hits.push([t, v, this.hitN++]);
+    if (this.hits.length > 24) this.hits.shift();
+  }
+
+  /** Puls und Pendel zum gerade gehörten Schlag, oder null, wenn nichts spielt */
+  groove() {
+    if (!this.ctx || this.ctx.state !== "running") return null;
+    const now = this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0);
+    let last = null, prev = null;
+    for (const h of this.hits) {
+      if (h[0] > now) break;
+      prev = last; last = h;
+    }
+    if (!last || now - last[0] > 1.6) return null;
+    const pulse = last[1] * Math.exp(-(now - last[0]) * 7);
+    const gap = prev ? Math.max(0.15, last[0] - prev[0]) : 0.5;
+    const swing = (last[2] % 2 ? 1 : -1) * Math.cos(Math.PI * Math.min(1, (now - last[0]) / gap));
+    return { pulse, swing };
+  }
 }
 export const sound = new Chip();
-
-// -----------------------------------------------------------------------------
-// Puls der Knöpfe
-// -----------------------------------------------------------------------------
-// Knöpfe atmen im Takt der Schläge, die gerade wirklich zu hören sind: ruhig in
-// der Lobby, fester im Countdown, schnell beim Drehen, Lub-Dub beim Herzschlag.
-// Zwei CSS-Variablen am Knopf: --pulse (0..1, springt beim Schlag hoch und
-// klingt ab) und --swing (−1..1, pendelt von Schlag zu Schlag hin und her).
-// Ohne hörbare Musik (Handy stumm, Musik aus) atmen sie ganz leicht im Lobby-Tempo.
-
-Chip.prototype._hit = function (t, v, out) {
-  if (!this.enabled || (out === this.music && !this.musicOn)) return;
-  this.hits.push([t, v, this.hitN++]);
-  if (this.hits.length > 24) this.hits.shift();
-};
-
-/** Puls und Pendel zum gerade gehörten Schlag, oder null, wenn nichts spielt */
-Chip.prototype.groove = function () {
-  if (!this.ctx || this.ctx.state !== "running") return null;
-  const now = this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0);
-  let last = null, prev = null;
-  for (const h of this.hits) {
-    if (h[0] > now) break;
-    prev = last; last = h;
-  }
-  if (!last || now - last[0] > 1.6) return null;
-  const pulse = last[1] * Math.exp(-(now - last[0]) * 7);
-  const gap = prev ? Math.max(0.15, last[0] - prev[0]) : 0.5;
-  const swing = (last[2] % 2 ? 1 : -1) * Math.cos(Math.PI * Math.min(1, (now - last[0]) / gap));
-  return { pulse, swing };
-};
-
-(function beatLoop() {
-  if (reduced) return;
-  // Nur an die Knöpfe schreiben: eine Variable auf <html> ließe den Browser jedes Bild alle Stile neu rechnen
-  const PULSING = ':is(.btn, .tool, .modes button, .pchip, .tabs a, .snd, .seg button, .card[aria-checked="true"]):not([disabled])';
-  let targets = [], found = -Infinity;
-  const idle = 60 / 112;
-  const frame = (ms) => {
-    requestAnimationFrame(frame);
-    let g = sound.groove();
-    if (!g) {                                   // kein Ton: leises Atmen
-      const t = ms / 1000, n = Math.floor(t / idle), f = (t % idle) / idle;
-      g = { pulse: 0.3 * Math.exp(-f * 5), swing: (n % 2 ? 1 : -1) * Math.cos(Math.PI * f) };
-    }
-    const p = Math.round(g.pulse * 100) / 100, sw = Math.round(g.swing * 50) / 50;
-    if (ms - found > 200) { found = ms; targets = document.querySelectorAll(PULSING); }
-    for (const { style } of targets) {
-      if (style.getPropertyValue("--pulse") !== String(p)) style.setProperty("--pulse", p);
-      if (style.getPropertyValue("--swing") !== String(sw)) style.setProperty("--swing", sw);
-    }
-  };
-  requestAnimationFrame(frame);
-})();
