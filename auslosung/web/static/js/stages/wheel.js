@@ -3,9 +3,6 @@ import { clamp } from "../core.js";
 import { TAU, reduced } from "../fx.js";
 import { C, Stage, WHEEL_REST, bulb, easeOutQuart, fitLabel, gold, hashRand, label, labelFont, pegsPer, smooth } from "./stage.js";
 
-// ===========================================================================
-// Glücksrad
-// ===========================================================================
 export class WheelStage extends Stage {
   layout() {
     this.R = Math.min(this.w * 0.44, this.h * 0.41);

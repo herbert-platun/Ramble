@@ -46,7 +46,13 @@ async function snap(browser, kind, name, states, i) {
   await page.clock.install({ time: s.now - 1000 });
   await page.clock.pauseAt(s.now);   // ab hier steht die Zeit still, bis runFor sie weiterstellt
   await page.route("**/api/d/*/state*", (r) => r.fulfill({ json: full }));
-  await page.route("**/api/d/*/events*", (r) => r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: `data: ${JSON.stringify(full)}\n\n` }));
+  // Nur die erste Verbindung liefert den Zustand: seine feste Serverzeit würde bei jedem Neuverbinden die Uhr zurückziehen
+  let sent = false;
+  await page.route("**/api/d/*/events*", (r) => {
+    if (sent) return r.abort();
+    sent = true;
+    return r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: `data: ${JSON.stringify(full)}\n\n` });
+  });
   await page.route("**/api/d/*/{tip,wager,join}", (r) => r.fulfill({ json: {} }));
   await page.route(`**/${kind === "host" ? "host" : "t"}/${code}`, (r) => r.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: SHELLS[kind] }));
   await page.goto(`${BASE}/${kind === "host" ? "host" : "t"}/${code}`, { waitUntil: "domcontentloaded" });

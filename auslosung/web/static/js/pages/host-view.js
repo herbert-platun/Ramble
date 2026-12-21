@@ -186,3 +186,36 @@ export function resultFootHtml(p) {
   const n = Object.keys(p.tips || {}).length;
   return n ? plural(n, "Tipp", "Tipps") + " abgegeben" : "";
 }
+
+// -- Listen ----------------------------------------------------------------------------
+const bold = (name) => `<b>${esc(name)}</b>`;
+
+/** Ticker: was `who` gerade geändert hat. before/now: { on, w } (Tipp und Einsätze); "" wenn nichts zu melden ist. */
+export function betLine({ who, before, now, stakesChanged, nameOf }) {
+  if (stakesChanged) {
+    const ids = Object.keys(now.w);
+    if (!sum(now.w)) return `${bold(who)} nimmt die Einsätze zurück`;
+    return `${bold(who)} setzt <span class="n">${fmt(sum(now.w))}</span> auf ${ids.length === 1 ? bold(nameOf(ids[0])) : `${ids.length} Symbole`}`;
+  }
+  if (now.on === before.on) return "";
+  return now.on ? `${bold(who)} tippt auf ${bold(nameOf(now.on))}` : `${bold(who)} nimmt den Tipp zurück`;
+}
+
+/** Bestenliste. shown: zuletzt gezeigte Stände, von dort wird hochgezählt. */
+export function ranksHtml(top, shown) {
+  if (!top.length) return `<li class="empty">Noch niemand mit Handy dabei.</li>`;
+  return top.map((e, i) => `<li data-id="${e.id}" class="${i < 3 ? `m${i + 1}` : ""}"><span class="r">${i + 1}</span>
+        <span class="nm">${esc(e.name)}</span><span class="c">${fmt(shown.get(e.id) ?? e.total)}</span></li>`).join("");
+}
+
+/** Namen am Tisch. picked: gezogene IDs; hideId: dieser Gewinner bleibt noch unverraten; removable: mit Knopf zum Entfernen. */
+export function entrantsHtml({ entrants, picked, hideId, slots, removable }) {
+  if (!entrants.length) return `<li class="empty">Noch niemand drin. Code scannen oder Namen unten eintragen.</li>`;
+  return entrants.map((e) => {
+    const out = picked.includes(e.id) && e.id !== hideId;
+    return `<li class="${out ? "out" : ""}" data-id="${e.id}">${slots ? badgeHtml(e.skin) : ""}${e.phone ? `<i class="phone" title="mit Handy"></i>` : ""}<span class="nm">${esc(e.name)}</span>
+        ${removable ? `<button class="x" data-id="${e.id}" aria-label="${esc(e.name)} entfernen">×</button>` : ""}</li>`;
+  }).join("");
+}
+
+export const drawnHtml = (winners) => (winners.length ? `Gezogen: ${winners.map((w) => bold(w.winner)).join(", ")}` : "");

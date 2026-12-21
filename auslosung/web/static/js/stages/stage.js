@@ -3,9 +3,6 @@ import { sound } from "../audio.js";
 import { clamp, colorFor, fitCanvas, serverNow } from "../core.js";
 import { TAU, reduced } from "../fx.js";
 
-// =============================================================================
-// Bühnen: Glücksrad, Plinko, Slots
-// =============================================================================
 // Die Arten zu ziehen, jeweils mit den Namen aus dem Lostopf.
 // Jede Animation ist eine reine Funktion der Serverzeit seit `started_at`:
 // Fernseher und Handys zeigen dasselbe Bild, ein Neuladen steigt an der
@@ -22,13 +19,9 @@ export const C = {
 export const FONT = '"Pixelify", system-ui, sans-serif';
 export const easeOutQuart = (t) => 1 - (1 - t) ** 4;
 export const WHEEL_REST = 450;   // ms Stillstand des Rads vor dem Ergebnis
-export const easeOutCubic = (t) => 1 - (1 - t) ** 3;
 export const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-/** Wie casino/draws.py: ein Feld pro Name. */
-export const buildSlots = (ids) => [...ids];
-
-/** Wie casino/draws.py: (Spalten je Name, Reihen) für Plinko. */
+/** Wie game/plinko.py: (Spalten je Name, Reihen) für Plinko. */
 export function plinkoShape(names) {
   const per = Math.max(1, Math.ceil(8 / names));
   const rows = Math.max(8, Math.min(16, Math.round(names * per * 0.6) + 4));

@@ -4,6 +4,21 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 
 ## [Unveröffentlicht]
 
+### Geändert
+- **`Draws` zerlegt:** Die Klasse prüft nur noch Eingaben und hält die Transaktionen. Ablauf der Ziehung (`picking.py`), Tipps und
+  Einsätze (`bets.py`), Gruppen (`groups.py`) und gemeinsame Abfragen (`queries.py`) sind eigene Module.
+- **Sicht und Versand getrennt:** `views.py` baut den Zustand für die Geräte, `app.py` kümmert sich nur noch um Verbindungen und Zeitplan.
+- **Weniger Doppeltes im Server:** `Database` und `Tx` teilen sich ihre Lesemethoden (`Reader`), Tische werden überall über
+  `Draws.fetch` geholt, Antworten mit Rumpf laufen über `send_body`.
+- **Großer Bildschirm und Handy:** Aus `host.js` sind Bedienung, Listen, Ergebnis-Show, Automaten-Effekte und QR-Code ausgezogen
+  (`host-*.js`), aus `play.js` Gewinnleiste und Versand (`play-gain.js`, `play-sender.js`).
+- **Slot-Bühne:** Das große `switch` ist eine Methode je Ereignis; Ereignisliste, Füllstreifen und Karten stehen als reine Funktionen
+  in `stages/slot-view.js`. Die Verwaltung nutzt die Helfer aus `core.js` statt eigener Kopien.
+
+### Behoben
+- **DOM-Schnappschüsse (`tests/e2e/snapshot.js`):** Die Spieluhr blieb durch Neuverbinden fast stehen, dadurch kamen Spins
+  nie bis zum Ende. Zeitpunkte und Zeitlimit sind jetzt einstellbar (`STEPS`, `LIMIT`).
+
 ## [0.1.0a5] – 2026-12-15
 
 ### Geändert

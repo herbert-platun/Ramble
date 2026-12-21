@@ -1,13 +1,11 @@
-// Verwaltung: eigenständiges Modul. Spricht nur mit /api/admin/…
+// Verwaltung. Spricht nur mit /api/admin/… und teilt sich mit den Spielseiten nur die Helfer aus core.js.
 // Der Schlüssel kommt einmalig über /admin#SCHLÜSSEL und bleibt im Browser.
+import { MODE_NAMES as MODE, esc, fmt, store, toast } from "../js/core.js";
+
 const $ = (s, el = document) => el.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fmt = (n) => Number(n || 0).toLocaleString("de-DE");
 const when = (ms) => ms ? new Date(ms).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–";
 const bytes = (n) => n > 1048576 ? `${(n / 1048576).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB` : `${Math.ceil(n / 1024)} KB`;
-const MODE = { wheel: "Glücksrad", plinko: "Plinko", slots: "Slots" };
 const TABS = ["uebersicht", "tische", "sql", "anleitung"];
-const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 
 let key = store.get("admin:key") || "";
 /** Steht statt eines Bereichs ein Schlüssel im Fragment, übernehmen und ausblenden */
@@ -17,13 +15,6 @@ function takeKey() {
     key = frag; store.set("admin:key", frag);
     history.replaceState(null, "", "/admin#uebersicht");
   }
-}
-
-function toast(msg, ms = 2600) {
-  let el = $(".toast");
-  if (!el) { el = document.createElement("div"); el.className = "toast"; el.setAttribute("role", "status"); document.body.append(el); }
-  el.textContent = msg; el.classList.add("show");
-  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), ms);
 }
 
 async function api(path, body, raw = false) {
@@ -244,7 +235,7 @@ function sqlView() {
       const r = await api("sql", { sql: lastSql });
       $("#meta").textContent = `${fmt(r.rows.length)} Zeilen${r.truncated ? " (gekürzt)" : ""} · ${String(r.ms).replace(".", ",")} ms`;
       $("#res").innerHTML = r.columns.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>
-        <tbody>${r.rows.map((row) => `<tr>${row.map((v) => `<td title="${esc(v)}">${v === null ? `<span class="muted">NULL</span>` : esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+        <tbody>${r.rows.map((row) => `<tr>${row.map((v) => `<td title="${esc(v ?? "")}">${v === null ? `<span class="muted">NULL</span>` : esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
         : `<p class="out muted">Keine Spalten.</p>`;
     } catch (e) { $("#meta").textContent = ""; $("#res").innerHTML = `<p class="out bad">${esc(e.message)}</p>`; }
   };
