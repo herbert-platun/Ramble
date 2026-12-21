@@ -9,7 +9,8 @@ const fs = require("fs");
 const BASE = process.env.BASE || "http://127.0.0.1:8770";
 const [, , statesFile, outFile] = process.argv;
 const scenarios = JSON.parse(fs.readFileSync(statesFile, "utf8"));
-const STEPS = [0, 600, 2500, 6000];   // Millisekunden nach dem Laden
+const STEPS = (process.env.STEPS || "0,600,2500,6000").split(",").map(Number);   // Millisekunden nach dem Laden
+const LIMIT = +(process.env.LIMIT || 60) * 1000;   // je Schnappschuss; lange STEPS brauchen mehr als Echtzeit
 
 const SEED = `(() => { let a = 12345; Math.random = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
   t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; })();`;
@@ -66,12 +67,13 @@ async function snap(browser, kind, name, states, i) {
 // Pro Schnappschuss ein frischer Browser: ein hängender Lauf blockiert so nicht den Rest (Zeitlimit, ein Wiederholversuch).
 async function once(kind, name, states, i) {
   for (let attempt = 1; ; attempt++) {
-    const browser = await chromium.launch();
+    // Ohne WebGL: der Hintergrund wird sonst in Software gerechnet und bremst alles, im DOM steht er ohnehin nicht
+    const browser = await chromium.launch({ args: ["--disable-3d-apis"] });
     let timer;
     try {
       return await Promise.race([
         snap(browser, kind, name, states, i),
-        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("Zeitlimit")), 60000); }),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("Zeitlimit")), LIMIT); }),
       ]);
     } catch (e) {
       if (attempt >= 2) throw new Error(`${name}#${i}/${kind}: ${e.message}`);

@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from .admin import Admin
-from .game.draws import Draws
 from .routing import Router
 from .web import pages
 
@@ -20,13 +20,6 @@ HTML = "text/html; charset=utf-8"
 Draw = dict[str, Any]
 
 
-def find_draw(h: Handler, code: str) -> Draw:
-    draw = h.app.draws.get(code)
-    if not draw:
-        raise LookupError("Diesen Tisch gibt es nicht")
-    return draw
-
-
 # -- Seiten und Statisches ----------------------------------------------------
 @router.get("/")
 def lobby(h: Handler) -> None:
@@ -35,7 +28,7 @@ def lobby(h: Handler) -> None:
 
 @router.get("/{kind:host|t}/{code}")
 def table_page(h: Handler, kind: str, code: str) -> None:
-    find_draw(h, code)
+    h.app.draws.fetch(code)
     h.send_body(pages.page("host" if kind == "host" else "play"), HTML)
 
 
@@ -62,13 +55,13 @@ def recent(h: Handler) -> dict:
 
 @router.get("/api/d/{code}/state")
 def state(h: Handler, code: str) -> dict:
-    draw = find_draw(h, code)
+    draw = h.app.draws.fetch(code)
     return h.app.personal(h.app.public(draw), draw, h.query.get("token"), h.base_url())
 
 
 @router.get("/api/d/{code}/events")
 def events(h: Handler, code: str) -> None:
-    h.stream(find_draw(h, code), h.query.get("token"))
+    h.stream(h.app.draws.fetch(code), h.query.get("token"))
 
 
 # -- Spiel-API: schreiben -----------------------------------------------------
@@ -93,7 +86,7 @@ def player(h: Handler, draw: Draw) -> Draw:
 
 @router.post("/api/d/{code}/join")
 def join(h: Handler, code: str) -> dict:
-    draw = find_draw(h, code)
+    draw = h.app.draws.fetch(code)
     e = h.app.draws.join(draw, h.body.get("name", ""))
     h.app.notify(code)
     return {"token": e["token"], "claimed": bool(e.get("claimed"))}
@@ -101,7 +94,7 @@ def join(h: Handler, code: str) -> dict:
 
 @router.post("/api/d/{code}/tip")
 def tip(h: Handler, code: str) -> dict:
-    draw = find_draw(h, code)
+    draw = h.app.draws.fetch(code)
     result = h.app.draws.tip(draw, player(h, draw), h.body.get("entrant_id"))
     h.app.notify(code)
     return result
@@ -109,7 +102,7 @@ def tip(h: Handler, code: str) -> dict:
 
 @router.post("/api/d/{code}/wager")
 def wager(h: Handler, code: str) -> dict:
-    draw = find_draw(h, code)
+    draw = h.app.draws.fetch(code)
     result = h.app.draws.wager(draw, player(h, draw), h.body.get("wagers"))
     h.app.notify(code)
     return result
@@ -124,7 +117,7 @@ def _add(app, draw, body):
 
 
 def _pick(app, draw, body):
-    app.draws.pick(app.draws.get(draw["code"]))
+    app.draws.pick(draw)
     app.schedule(draw["code"])
 
 
@@ -143,7 +136,7 @@ HOST_ACTIONS: dict[str, HostAction] = {
 
 @router.post("/api/d/{code}/{action}")
 def host_action(h: Handler, code: str, action: str) -> dict:
-    draw = find_draw(h, code)
+    draw = h.app.draws.fetch(code)
     if not secrets.compare_digest(str(h.body.get("host_key") or ""), draw["host_key"]):
         raise PermissionError("Nur der Host darf das")
     if action not in HOST_ACTIONS:
@@ -154,6 +147,9 @@ def host_action(h: Handler, code: str, action: str) -> dict:
 
 
 # -- Verwaltung (nur mit --admin, nur lokal, API zusätzlich mit Schlüssel) --------
+admin_post = partial(router.post, guard="admin_api", limit=100_000, limiter=None)
+
+
 def admin(h: Handler) -> Admin:
     assert h.app.admin is not None          # check_admin() hat das schon sichergestellt
     return h.app.admin
@@ -194,55 +190,53 @@ def admin_backup(h: Handler) -> None:
     h.send_body(admin(h).backup(), "application/vnd.sqlite3")
 
 
-@router.post("/api/admin/integrity", guard="admin_api", limit=100_000, limiter=None)
+@admin_post("/api/admin/integrity")
 def admin_integrity(h: Handler) -> dict:
     return admin(h).integrity()
 
 
-@router.post("/api/admin/vacuum", guard="admin_api", limit=100_000, limiter=None)
+@admin_post("/api/admin/vacuum")
 def admin_vacuum(h: Handler) -> dict:
     return admin(h).vacuum()
 
 
-@router.post("/api/admin/purge", guard="admin_api", limit=100_000, limiter=None)
+@admin_post("/api/admin/purge")
 def admin_purge(h: Handler) -> dict:
     return {"deleted": admin(h).purge(h.body.get("days", 0))}
 
 
-@router.post("/api/admin/group/delete", guard="admin_api", limit=100_000, limiter=None)
+@admin_post("/api/admin/group/delete")
 def admin_delete_group(h: Handler) -> dict:
     h.app.draws.delete_group(h.body.get("id"))
     return {"ok": True}
 
 
-@router.post("/api/admin/sql", guard="admin_api", limit=100_000, limiter=None)
+@admin_post("/api/admin/sql")
 def admin_sql(h: Handler) -> dict:
     return admin(h).query(h.body.get("sql", ""))
 
 
-# Aktionen an einem Tisch: Name → Funktion(verwaltung, draws, code, tisch, rumpf)
-AdminAction = Callable[[Admin, Draws, str, Draw, dict], Any]
+# Aktionen an einem Tisch: Name → Funktion(verwaltung, tisch, rumpf)
+AdminAction = Callable[[Admin, Draw, dict], Any]
 
 ADMIN_ACTIONS: dict[str, AdminAction] = {
-    "rename": lambda a, d, code, draw, body: a.rename(code, body.get("title", "")),
-    "mode": lambda a, d, code, draw, body: d.set_mode(draw, body.get("mode", "")),
-    "rounds": lambda a, d, code, draw, body: d.set_rounds(draw, body.get("rounds")),
-    "bank": lambda a, d, code, draw, body: d.reset_bank(draw),
-    "pot": lambda a, d, code, draw, body: d.reset(draw),
-    "chips": lambda a, d, code, draw, body: a.set_chips(code, body.get("entrant_id"), body.get("chips")),
-    "entrant": lambda a, d, code, draw, body: a.rename_entrant(code, body.get("entrant_id"), body.get("name", "")),
-    "kick": lambda a, d, code, draw, body: d.remove(draw, body.get("entrant_id")),
-    "delete": lambda a, d, code, draw, body: a.delete_draw(code),
+    "rename": lambda a, draw, body: a.rename(draw["code"], body.get("title", "")),
+    "mode": lambda a, draw, body: a.draws.set_mode(draw, body.get("mode", "")),
+    "rounds": lambda a, draw, body: a.draws.set_rounds(draw, body.get("rounds")),
+    "bank": lambda a, draw, body: a.draws.reset_bank(draw),
+    "pot": lambda a, draw, body: a.draws.reset(draw),
+    "chips": lambda a, draw, body: a.set_chips(draw["code"], body.get("entrant_id"), body.get("chips")),
+    "entrant": lambda a, draw, body: a.rename_entrant(draw["code"], body.get("entrant_id"), body.get("name", "")),
+    "kick": lambda a, draw, body: a.draws.remove(draw, body.get("entrant_id")),
+    "delete": lambda a, draw, body: a.delete_draw(draw["code"]),
 }
 
 
-@router.post("/api/admin/draw/{code}/{action}", guard="admin_api", limit=100_000, limiter=None)
+@admin_post("/api/admin/draw/{code}/{action}")
 def admin_draw_action(h: Handler, code: str, action: str) -> dict:
-    a = admin(h)
-    draw = a.get(code)
+    draw = h.app.draws.fetch(code)
     if action not in ADMIN_ACTIONS:
         raise LookupError("Unbekannte Aktion")
-    ADMIN_ACTIONS[action](a, h.app.draws, code, draw, h.body)
+    ADMIN_ACTIONS[action](admin(h), draw, h.body)
     h.app.notify(code)                      # offene Bildschirme sofort aktualisieren
     return {"ok": True}
-

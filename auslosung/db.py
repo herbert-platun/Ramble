@@ -11,6 +11,7 @@ import re
 import sqlite3
 import tempfile
 import threading
+from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -36,7 +37,29 @@ def _dict_factory(cursor: sqlite3.Cursor, row: tuple) -> dict:
     return {col[0]: row[i] for i, col in enumerate(cursor.description)}
 
 
-class Database:
+class Reader(ABC):
+    """Lesende Abfragen: gleich, ob direkt auf der Datenbank oder in einer Transaktion."""
+
+    @abstractmethod
+    def all(self, sql: str, *params: Any) -> list[dict]: ...
+
+    @abstractmethod
+    def one(self, sql: str, *params: Any) -> dict | None: ...
+
+    def get(self, sql: str, *params: Any) -> dict:
+        """Wie one(), aber die Zeile muss es geben (sonst LookupError)."""
+        row = self.one(sql, *params)
+        if row is None:
+            raise LookupError("Eintrag nicht gefunden")
+        return row
+
+    def value(self, sql: str, *params: Any) -> Any:
+        """Erste Spalte der ersten Zeile, None ohne Zeile."""
+        row = self.one(sql, *params)
+        return None if row is None else next(iter(row.values()))
+
+
+class Database(Reader):
     """Eine Verbindung pro Thread, WAL-Modus, Schreibzugriffe serialisiert."""
 
     def __init__(self, path: str | Path, migrations=None):
@@ -104,24 +127,12 @@ class Database:
         with self._read_lock:
             return self.conn.execute(sql, params).fetchone()
 
-    def get(self, sql: str, *params: Any) -> dict:
-        """Wie one(), aber die Zeile muss es geben (sonst LookupError)."""
-        row = self.one(sql, *params)
-        if row is None:
-            raise LookupError("Eintrag nicht gefunden")
-        return row
-
-    def value(self, sql: str, *params: Any) -> Any:
-        with self._read_lock:
-            row = self.conn.execute(sql, params).fetchone()
-        return None if row is None else next(iter(row.values()))
-
     def execute(self, sql: str, *params: Any) -> sqlite3.Cursor:
         with self._write_lock:
             return self.conn.execute(sql, params)
 
     @contextmanager
-    def transaction(self) -> Iterator["Tx"]:
+    def transaction(self) -> Iterator[Tx]:
         """BEGIN IMMEDIATE … COMMIT, bei Ausnahme ROLLBACK. Verschachtelbar."""
         with self._write_lock:
             depth = getattr(self._local, "depth", 0)
@@ -163,7 +174,9 @@ class Database:
         return applied
 
 
-class Tx:
+class Tx(Reader):
+    """Laufende Transaktion, siehe Database.transaction()."""
+
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
 
@@ -175,20 +188,8 @@ class Tx:
         assert rowid is not None
         return rowid
 
-    def get(self, sql: str, *params: Any) -> dict:
-        """Wie one(), aber die Zeile muss es geben (sonst LookupError)."""
-        row = self.one(sql, *params)
-        if row is None:
-            raise LookupError("Eintrag nicht gefunden")
-        return row
-
     def all(self, sql: str, *params: Any) -> list[dict]:
         return self.conn.execute(sql, params).fetchall()
 
     def one(self, sql: str, *params: Any) -> dict | None:
         return self.conn.execute(sql, params).fetchone()
-
-    def value(self, sql: str, *params: Any) -> Any:
-        row = self.conn.execute(sql, params).fetchone()
-        return None if row is None else next(iter(row.values()))
-

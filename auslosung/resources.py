@@ -16,7 +16,7 @@ except ImportError:
     _FILES = None
 
 
-def _clean(rel: str) -> str | None:
+def clean_path(rel: str) -> str | None:
     """Relativer POSIX-Pfad ohne Ausbruch aus dem Paket, sonst None."""
     rel = posixpath.normpath(rel.replace("\\", "/")).lstrip("/")
     if rel in (".", "") or rel == ".." or rel.startswith("../"):
@@ -26,7 +26,7 @@ def _clean(rel: str) -> str | None:
 
 def read(rel: str) -> bytes | None:
     """Inhalt von `rel` (relativ zum Paket), None wenn es die Datei nicht gibt."""
-    clean = _clean(rel)
+    clean = clean_path(rel)
     if clean is None:
         return None
     if _FILES is not None:
@@ -46,7 +46,7 @@ def text(rel: str) -> str:
 
 def files(folder: str) -> list[str]:
     """Alle Dateien unter `folder`, sortiert, als Pfade relativ zum Paket."""
-    folder = _clean(folder) or ""
+    folder = clean_path(folder) or ""
     prefix = folder.rstrip("/") + "/"
     if _FILES is not None:
         return sorted(p for p in _FILES if p.startswith(prefix))

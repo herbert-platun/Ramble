@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from auslosung import app as appmod
+from auslosung import views
 from auslosung.app import App, Client
 from auslosung.game.rules import START_CHIPS, TIP_BONUS
 
@@ -85,14 +86,14 @@ class PublicStateTest(unittest.TestCase):
         self.assertEqual((st["Chris"]["backers"], st["Chris"]["backed"]), (1, 100))
 
     def test_helpers(self):
-        view = App._entrant_view({**entrant(1), "phone": 0}, ["cherry", "red"], {2: 50}, (3, 150))
+        view = views.entrant_view({**entrant(1), "phone": 0}, ["cherry", "red"], {2: 50}, (3, 150))
         self.assertEqual(view["wagers"], {"2": 50})
         self.assertEqual((view["backers"], view["backed"], view["phone"]), (3, 150, False))
-        backed = App._backing([entrant(1, tip=3), entrant(2, tip=3), entrant(3)], {1: {3: 40}, 2: {1: 10}})
+        backed = views.backing_of([entrant(1, tip=3), entrant(2, tip=3), entrant(3)], {1: {3: 40}, 2: {1: 10}})
         self.assertEqual(backed, {3: (3, 40), 1: (1, 10)})
-        self.assertEqual(App._rules({"mode": "wheel"}, None, [1, 2], 0), {"start": START_CHIPS, "tip": TIP_BONUS})
-        self.assertIn("pay", App._rules({"mode": "slots"}, None, [1, 2, 3], 0))
-        self.assertNotIn("pay", App._rules({"mode": "slots"}, None, [1], 0))
+        self.assertEqual(views.rules_view({"mode": "wheel"}, None, [1, 2], 0), {"start": START_CHIPS, "tip": TIP_BONUS})
+        self.assertIn("pay", views.rules_view({"mode": "slots"}, None, [1, 2, 3], 0))
+        self.assertNotIn("pay", views.rules_view({"mode": "slots"}, None, [1], 0))
 
     def test_personal_adds_join_url_and_me(self):
         draw = self.s.get(self.d["code"])

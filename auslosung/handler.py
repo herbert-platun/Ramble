@@ -23,6 +23,7 @@ from .game.rules import DrawError
 from .routes import router
 from .web import assets
 
+CACHE_FOREVER = "public, max-age=31536000, immutable"
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
 
@@ -188,11 +189,14 @@ class Handler(BaseHTTPRequestHandler):
         self.dispatch("POST")
 
     # -- Antworten -------------------------------------------------------------
-    def send_body(self, body: bytes, ctype: str, status: int = 200, cache: bool = False) -> None:
+    def send_body(self, body: bytes, ctype: str, status: int = 200, cache: str = "no-store",
+                  etag: str | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "public, max-age=31536000, immutable" if cache else "no-store")
+        if etag:
+            self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(body)
 
@@ -211,13 +215,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("ETag", etag)
             self.end_headers()
             return
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("ETag", etag)
-        self.send_header("Cache-Control", "public, max-age=31536000, immutable" if "v" in query else "no-cache")
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_body(body, ctype, cache=CACHE_FOREVER if "v" in query else "no-cache", etag=etag)
 
     def stream(self, draw: dict[str, Any], token: str | None) -> None:
         """Server-Sent Events: erst der eigene Zustand, danach jeder neue, dazwischen ein Herzschlag."""
