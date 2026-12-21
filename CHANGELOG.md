@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 
 ## [Unveröffentlicht]
 
+## [0.1.0a6] – 2026-12-21
+
 ### Geändert
 - **`Draws` zerlegt:** Die Klasse prüft nur noch Eingaben und hält die Transaktionen. Ablauf der Ziehung (`picking.py`), Tipps und
   Einsätze (`bets.py`), Gruppen (`groups.py`) und gemeinsame Abfragen (`queries.py`) sind eigene Module.
@@ -96,7 +98,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
 ## [0.1.0a3]
 Frühe Alpha, siehe Git-Verlauf.
 
-[Unveröffentlicht]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a5...HEAD
+[Unveröffentlicht]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a6...HEAD
+[0.1.0a6]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a5...v0.1.0a6
 [0.1.0a5]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a4...v0.1.0a5
 [0.1.0a4]: https://github.com/herbert-platun/Ramble/compare/v0.1.0a3...v0.1.0a4
 [0.1.0a3]: https://github.com/herbert-platun/Ramble/releases/tag/v0.1.0a3
