@@ -143,8 +143,20 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
   for (const p of phones) after.push(+(await p.page.locator("#chips").innerText()).replace(/\D/g, ""));
   check("Slots: Chipstände ändern sich nach Wette", after.join() !== slotsChipsBefore.join(), `${slotsChipsBefore} → ${after}`);
 
-  // --- Speichern und Lobby-Liste
+  // --- Gruppe: Eingabetaste speichert, Abbrechen und Esc nicht
   await closeResult();
+  const group = async (name, leave) => {
+    await host.click("#groupBtn");
+    await host.fill("#groupName", name);
+    await leave();
+    await host.waitForTimeout(500);
+    return (await host.locator("#potGroup").textContent()).trim();
+  };
+  check("Gruppe: Eingabetaste speichert", await group("E2E Gruppe", () => host.press("#groupName", "Enter")) === "E2E Gruppe");
+  check("Gruppe: Esc speichert nicht", await group("Falsch", () => host.press("#groupName", "Escape")) === "E2E Gruppe");
+  check("Gruppe: Abbrechen speichert nicht", await group("Falsch", () => host.click("#groupCancel")) === "E2E Gruppe");
+
+  // --- Speichern und Lobby-Liste
   await host.click("#saveBtn");
   await host.waitForTimeout(500);
   const lobby = await hostCtx.newPage();

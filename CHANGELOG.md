@@ -16,6 +16,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/), Versionen nach [
   in `stages/slot-view.js`. Die Verwaltung nutzt die Helfer aus `core.js` statt eigener Kopien.
 
 ### Behoben
+- **Gruppendialog:** Die Eingabetaste speichert jetzt, statt abzubrechen. Esc speichert nach einem früheren Speichern nicht mehr
+  versehentlich noch einmal.
 - **DOM-Schnappschüsse (`tests/e2e/snapshot.js`):** Die Spieluhr blieb durch Neuverbinden fast stehen, dadurch kamen Spins
   nie bis zum Ende. Zeitpunkte und Zeitlimit sind jetzt einstellbar (`STEPS`, `LIMIT`).
 

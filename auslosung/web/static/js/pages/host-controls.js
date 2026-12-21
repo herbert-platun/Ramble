@@ -105,9 +105,11 @@ function setupGroupDialog($, state, send) {
   $("groupBtn").onclick = () => {
     const { group, title } = state().draw;
     name.value = group?.name ?? title.replace(/\?$/, "").slice(0, 40);
+    dialog.returnValue = "";          // sonst gälte nach Esc noch das „ok“ vom letzten Mal
     dialog.showModal();
     name.select();
   };
+  $("groupCancel").onclick = () => dialog.close();      // kein Submit-Knopf: die Eingabetaste soll speichern
   dialog.onclose = async () => {
     if (dialog.returnValue !== "ok") return;
     const r = await send("group", { name: name.value });
