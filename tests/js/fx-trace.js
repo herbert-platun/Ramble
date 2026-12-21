@@ -37,6 +37,7 @@ export async function trace() {
   globalThis.Element = class {};
 
   const fx = await import(pathToFileURL(path.join(JS, "fx.js")));
+  const { fmt } = await import(pathToFileURL(path.join(JS, "core.js")));
   const step = (ms) => {
     now += ms;
     const run = frames.splice(0);
@@ -83,6 +84,6 @@ export async function trace() {
   step(1400);
   fx.bump(el("bumped"));
   log(`center ${JSON.stringify(fx.center({ getBoundingClientRect: () => ({ left: 10, top: 20, width: 100, height: 50 }) }))}`);
-  log(`fmt ${fx.fmt(1234567.6)} ${fx.fmt(0.4)}`);
+  log(`fmt ${fmt(1234567.6)} ${fmt(0.4)}`);
   return out.join("\n") + "\n";
 }

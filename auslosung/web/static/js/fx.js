@@ -7,8 +7,6 @@ export const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export { fmt };
-
 /** fn(Zeitstempel) in jedem Bild aufrufen. */
 function everyFrame(fn) {
   const loop = (now) => { requestAnimationFrame(loop); fn(now); };
@@ -291,10 +289,18 @@ export function letters(el, text) {
   el.setAttribute("aria-label", text);
 }
 
+/** CSS-Animation einer Klasse von vorn abspielen; `others` sind Klassen, die dabei weichen. */
+export function restart(el, cls, ...others) {
+  el.classList.remove(cls, ...others); void el.offsetWidth; el.classList.add(cls);
+}
+
 /** Kurzes Aufzucken neu auslösen. */
-export function bump(el) {
-  if (!el) return;
-  el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump");
+export const bump = (el) => { if (el) restart(el, "bump"); };
+
+/** Einblendung über die Klasse "out" ausblenden und danach entfernen. */
+export function fadeOut(el) {
+  el.classList.add("out");
+  setTimeout(() => el.remove(), 340);
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

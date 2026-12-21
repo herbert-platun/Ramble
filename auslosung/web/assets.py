@@ -23,7 +23,7 @@ def read(rel: str) -> tuple[bytes, str, str] | None:
     """(Inhalt, Content-Type, ETag) zu einem Pfad unter static/, sonst None. Kein Ausbruch aus dem Ordner."""
     if rel in _cache:
         return _cache[rel]
-    path = resources._clean(f"{STATIC}/{rel}")
+    path = resources.clean_path(f"{STATIC}/{rel}")
     if path is None or not path.startswith(STATIC + "/"):
         return None
     body = resources.read(path)

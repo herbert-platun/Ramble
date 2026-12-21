@@ -212,7 +212,7 @@
   </div>
 
   <div class="entry" id="a0-2">
-    <header><h3>Ablauf einer Ziehung</h3><p class="src">game/draws.py</p></header>
+    <header><h3>Ablauf einer Ziehung</h3><p class="src">game/picking.py</p></header>
     <div class="body">
     <p>Jede Ziehung hat vier Zeitpunkte in Server-Millisekunden. Das ganze System baut auf ihnen auf:</p>
     <div class="timeline">
@@ -230,7 +230,7 @@
   <header class="ch-head"><h2>Fairness &amp; Zufall</h2><p>Zufall muss ehrlich sein. Er darf nicht vorzeitig durchsickern und muss trotzdem genau dort landen, wo der Server gezogen hat.</p></header>
 
   <div class="entry" id="a1-1">
-    <header><h3>Spätes Ziehen</h3><p class="src">draws.py, settle()</p></header>
+    <header><h3>Spätes Ziehen</h3><p class="src">picking.py, settle()</p></header>
     <div class="body">
     <p>Der Gewinner wird erst bei <code>locks_at</code> gezogen. Dann sind keine Tipps und Einsätze mehr möglich, und alle Namen im Topf haben exakt dieselbe Chance.</p>
 <pre>winner_id = secrets.choice(slots)        # kryptografischer Zufall
@@ -242,7 +242,7 @@ slot      = slots.index(winner_id)
   </div>
 
   <div class="entry" id="a1-2">
-    <header><h3>Verzögerte Sichtbarkeit (Rückrechnung)</h3><p class="src">app.py, public()</p></header>
+    <header><h3>Verzögerte Sichtbarkeit (Rückrechnung)</h3><p class="src">views.py, show_balances_before_result()</p></header>
     <div class="body">
     <p>Abgerechnet wird sofort, die Anzeige soll das Ergebnis aber erst zum Ende der Animation zeigen. Deshalb rechnet <code>public()</code> den Zustand für jede Auslieferung zurück, solange <code>t &lt; ends_at</code>:</p>
 <pre>für jede abgerechnete, noch laufende Runde:
@@ -407,7 +407,7 @@ auszahlung = round(Σ einsatz[name] · punkte[name] · quote)</pre>
   </div>
 
   <div class="entry" id="a2-9">
-    <header><h3>Wetten als atomarer Austausch</h3><p class="src">draws.py, wager()</p></header>
+    <header><h3>Wetten als atomarer Austausch</h3><p class="src">bets.py, place_wagers()</p></header>
     <div class="body">
     <p>Ein Spieler schickt immer <em>alle</em> seine Einsätze auf einmal. Der Server rechnet mit dem Gesamtguthaben inklusive der schon gesetzten Chips:</p>
 <pre>verfügbar = chips + Σ bisherige einsätze
@@ -418,7 +418,7 @@ alte einsätze löschen, neue einfügen, chips = verfügbar − Σ neu     (eine
   </div>
 
   <div class="entry" id="n-backers">
-    <header><h3>Unterstützer pro Name</h3><p class="src">app.py, public()</p></header>
+    <header><h3>Unterstützer pro Name</h3><p class="src">views.py, backing_of()</p></header>
     <div class="body">
 <p>Neben jedem Namen zeigt die App, wie viele Leute auf ihn tippen oder setzen und wie viele Chips darauf liegen:</p>
 <pre>für jeden Tipp auf name:           unterstützer[name] += 1
@@ -449,7 +449,7 @@ für jeden Einsatz (wetter → name): unterstützer[name] += 1
   </div>
 
   <div class="entry" id="a2-12">
-    <header><h3>Leerlauf-Raster mit teilerfremder Schrittweite</h3><p class="src">stages/slots.js, idleGrid()</p></header>
+    <header><h3>Leerlauf-Raster mit teilerfremder Schrittweite</h3><p class="src">stages/slot-view.js, idleGrid()</p></header>
     <div class="body">
     <p>Vor dem ersten Spin soll jeder sein Symbol sehen, und Nachbarn sollen sich unterscheiden:</p>
 <pre>step = erstes k ∈ [7, 5, 4, 3, 2, 1] mit ggT(k, n) = 1
@@ -474,7 +474,7 @@ serverNow() = Date.now() + offset</pre>
   </div>
 
   <div class="entry" id="a3-2">
-    <header><h3>Ereignisgesteuerte Wakeup-Planung</h3><p class="src">app.py, schedule(), draws.py, wakeups()</p></header>
+    <header><h3>Ereignisgesteuerte Wakeup-Planung</h3><p class="src">app.py, schedule(), picking.py, wakeups()</p></header>
     <div class="body">
     <p>Kein Polling: <code>wakeups()</code> liefert alle künftigen Zeitpunkte, an denen sich der Zustand ändert, also <code>locks_at</code>, <code>calls_at</code> und <code>ends_at</code> aller Runden. Ein einziger <code>threading.Timer</code> pro Tisch schläft bis zum frühesten davon (+80 ms Puffer), sendet dann den Zustand und plant sich neu.</p>
     <p>Als Sicherheitsnetz ruft jede Zustandsberechnung zusätzlich <code>settle()</code> auf. Da es idempotent ist, wird ein verpasster Timer, etwa nach einem Neustart, beim nächsten Zugriff nachgeholt.</p>
@@ -482,7 +482,7 @@ serverNow() = Date.now() + offset</pre>
   </div>
 
   <div class="entry" id="n-rounds">
-    <header><h3>Verkettung der Slot-Runden</h3><p class="src">draws.py, _settle_slots()</p></header>
+    <header><h3>Verkettung der Slot-Runden</h3><p class="src">picking.py, _settle_rounds()</p></header>
     <div class="body">
 <p>Eine Slot-Session besteht aus mehreren Runden, deren Zeitpunkte erst feststehen, wenn die vorige Runde gedreht ist. Jede Runde wird bei ihrem <code>locks_at</code> gedreht, und dabei entsteht sofort die nächste:</p>
 <pre>ende          = started_at + dauer(zeitplan)
@@ -523,7 +523,7 @@ rows = 16:  Σ = 15 · 520 − 14 · 105 = 6.330 →   dauer = 8.180 ms</pre>
   </div>
 
   <div class="entry" id="a3-4">
-    <header><h3>Event-Replay mit stillem Aufholen</h3><p class="src">stages/slots.js, buildEvents(), replay()</p></header>
+    <header><h3>Event-Replay mit stillem Aufholen</h3><p class="src">stages/slot-view.js, buildEvents(), stages/slots.js, replay()</p></header>
     <div class="body">
     <p>Aus dem Zeitplan baut der Client eine sortierte Ereignisliste (Spin, Stopp, Umwandlung, Muster, Faktor, Hochzählen …) und arbeitet sie in jedem Frame ab:</p>
 <pre>solange events[i].at ≤ jetzt:
@@ -991,7 +991,7 @@ akkord k = [F, G, Am, E7][(k + 4 − n mod 4) mod 4]          letzter immer E7</
   </div>
 
   <div class="entry" id="a5-12">
-    <header><h3>Groove-Puls: Die Oberfläche atmet im Takt</h3><p class="src">audio.js, groove(), beatLoop()</p></header>
+    <header><h3>Groove-Puls: Die Oberfläche atmet im Takt</h3><p class="src">audio.js, groove(), beat.js, startBeat()</p></header>
     <div class="body">
     <p>Jeder Kick und jede Snare wird mit Zeit und Stärke protokolliert. Die Knöpfe pulsieren genau zu dem Schlag, der gerade <em>hörbar</em> ist. Dabei wird die Ausgabelatenz des Geräts abgezogen:</p>
 <pre>jetzt = ctx.currentTime − outputLatency
@@ -1123,7 +1123,7 @@ ohne ?v → no-cache + If-None-Match → 304</pre>
   </div>
 
   <div class="entry" id="a7-5">
-    <header><h3>Pfadschutz für beide Fassungen</h3><p class="src">resources.py, _clean(), read()</p></header>
+    <header><h3>Pfadschutz für beide Fassungen</h3><p class="src">resources.py, clean_path(), read()</p></header>
     <div class="body">
 <pre>rel = normpath(rel mit "/" statt "\").lstrip("/")
 rel ∈ {"", ".", ".."} oder beginnt mit "../"  → abgelehnt

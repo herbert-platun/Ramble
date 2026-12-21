@@ -3,28 +3,29 @@
 // Glücksrad und Plinko: ein kostenloser Tipp, richtig getippt gibt Chips.
 // Slots: Chips auf beliebig viele Symbole, je Runde neu. Jedes Muster eines
 // Symbols zahlt Einsatz × Musterpunkte × Faktor × Quote.
-import { STAGES } from "../stages/index.js";
-import { bannerHtml, cardsHtml, leadersHtml, paytableHtml, slipHtml, verdictView, winbarHtml, winbarModel } from "./play-view.js";
 import { sound } from "../audio.js";
 import { startBeat } from "../beat.js";
+import { api, chipRanking, fmt, isFresh, isLive, live, multUpTo, phaseKey, secsLeft, segment, setHtml, stagePhase, store, sum, syncClock,
+  timeLeft, toast } from "../core.js";
+import { Background, bump, center, countTo, particles, pop, shake, sleep } from "../fx.js";
 import { slotSfx } from "../slot-sfx.js";
-import { api, chipRanking, live, setHtml, phaseKey, segment, serverNow, stagePhase, store, sum,
-  syncClock, toast } from "../core.js";
-import { Background, bump, center, countTo, fmt, particles, pop, shake, sleep } from "../fx.js";
+import { mountStage } from "../stages/index.js";
+import { GainBar } from "./play-gain.js";
+import { Sender } from "./play-sender.js";
+import { bannerHtml, cardsHtml, leadersHtml, paytableHtml, slipHtml, verdictView } from "./play-view.js";
 
-// =============================================================================
-// Seite: Handy
-// =============================================================================
+const CHIP_STEP = 50;      // so viel legt ein Antippen eines Symbols drauf
+
 export function playPage() {
   startBeat();
   const $ = (id) => document.getElementById(id);
   const code = location.pathname.split("/").pop().toUpperCase();
   const KEY = "tok:" + code;
   let token = store.get(KEY), state, stage, stageMode, stageKey, phase = null, phaseId = null;
-  let myOn = null, myW = {}, lastW = null, sel = null, pending = false, dirty = false, sending = false;
-  let shownTotal = null, verdictFor = null, lastSecond = null;
-  let gain = 0, gainRound = null, paying = false;           // Slots: in dieser Runde schon gesehene Gewinne
-  let spinBase = 0, spinX = 1;                              // laufender Spin: Gewinn vor Faktor, Faktor
+  let myOn = null, myW = {};                      // eigener Tipp, eigene Einsätze {name_id: chips}
+  let lastW = null, sel = null;                   // Einsätze der letzten Runde, gewähltes Symbol
+  let shownTotal = null, counting = false, verdictFor = null, lastSecond = null;
+  let gainRound = null, paying = false;           // Slots: Runde der Gewinnleiste, läuft gerade die Auszahlung?
   let soundOn = store.get("psound") === "1";
 
   new Background($("bg"), { scale: 6 });
@@ -32,10 +33,17 @@ export function playPage() {
   shake.attach($("app"));
 
   const buzz = (p) => { try { navigator.vibrate?.(p); } catch {} };
-  const fresh = (p) => p && serverNow() - p.ends_at < 10 * 60_000;
+  const stateUrl = (path) => `/api/d/${code}/${path}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+  const gainBar = new GainBar($("gain"));
+  const sender = new Sender(
+    () => slots() ? api(`/api/d/${code}/wager`, { token, wagers: myW }) : api(`/api/d/${code}/tip`, { token, entrant_id: myOn }),
+    async (err, last) => {
+      toast(err.message); buzz([40, 40, 40]); shake.add(0.25);
+      if (last) try { render(await api(stateUrl("state"))); } catch {}
+    });
 
   async function boot() {
-    const s = await api(`/api/d/${code}/state${token ? "?token=" + encodeURIComponent(token) : ""}`);
+    const s = await api(stateUrl("state"));
     syncClock(s.now);
     $("drawTitle").textContent = s.draw.title;
     $("startChips").textContent = fmt(s.rules.start);
@@ -59,7 +67,7 @@ export function playPage() {
         if (r.claimed) toast("Willkommen zurück, dein Platz war schon reserviert");
         const c = center($("joinForm"));
         particles.burst(c.x, c.y, { n: 40, kind: "chip", speed: 12, up: 9 });
-        start(await api(`/api/d/${code}/state?token=${encodeURIComponent(token)}`));
+        start(await api(stateUrl("state")));
       } catch (err) { $("joinError").textContent = err.message; shake.add(0.3); buzz(80); }
     };
   }
@@ -72,7 +80,7 @@ export function playPage() {
     phaseId = phaseKey(s.pick);
     if (phase === "done") verdictFor = s.pick.id;     // altes Ergebnis nicht neu feiern
     render(s);
-    live(`/api/d/${code}/events?token=${encodeURIComponent(token)}`, render);
+    live(stateUrl("events"), render);
     setupInput();
     requestAnimationFrame(loop);
   }
@@ -80,7 +88,7 @@ export function playPage() {
   function render(s) {
     if (!s.me) { store.del(KEY); location.reload(); return; }
     state = s;
-    if (!pending) { myOn = s.me.on; myW = { ...s.me.wagers }; }
+    if (!sender.pending) { myOn = s.me.on; myW = { ...s.me.wagers }; }
     $("who").textContent = s.me.name;
     $("drawTitle").textContent = s.draw.title;
     renderHud();
@@ -93,19 +101,15 @@ export function playPage() {
   }
 
   /** Gesetzt wird nach der laufenden Ziehung, sonst nach der Art, die der Tisch gerade eingestellt hat. */
-  const slots = () => {
-    const p = state.pick, ph = stagePhase(p);
-    return (ph && ph !== "done" ? p.mode : state.draw.mode) === "slots";
-  };
+  const slots = () => (isLive(stagePhase(state.pick)) ? state.pick.mode : state.draw.mode) === "slots";
   const total = () => state.me.chips + sum(state.me.wagers);
   const free = () => total() - sum(myW);
-  const bettingOpen = () => { const ph = stagePhase(state.pick); return !ph || ph === "done" || ph === "calls"; };
-  const skinOf = (id) => state.pick?.layout.skins?.[String(id)] ?? state.entrants.find((e) => e.id === id)?.skin;
+  const bettingOpen = () => !["lock", "spin"].includes(stagePhase(state.pick));
 
   /** Wer steht gerade im Topf? Während einer Ziehung der eingefrorene Topf. */
   function pool() {
-    const p = state.pick, ph = stagePhase(p);
-    if (ph && ph !== "done") return p.layout.slots.map((id) => state.entrants.find((e) => e.id === id) || { id, name: p.layout.names[String(id)], backers: 0, backed: 0 });
+    const p = state.pick;
+    if (isLive(stagePhase(p))) return p.layout.slots.map((id) => state.entrants.find((e) => e.id === id) || { id, name: p.layout.names[String(id)], backers: 0, backed: 0 });
     return state.entrants.filter((e) => !state.picked.includes(e.id));
   }
 
@@ -114,39 +118,42 @@ export function playPage() {
     requestAnimationFrame(loop);
     if (!state) return;
     const p = state.pick, now = stagePhase(p), id = phaseKey(p);
-    if (id !== phaseId) {
-      const from = phase;
-      phase = now; phaseId = id;
-      if (now === "calls") { buzz([60, 40, 60]); lastSecond = null; paying = false; stage?.clearOverlay?.(); stage?.renderMarquee?.(); }
-      if (now === "lock") {
-        buzz(p.mode === "slots" ? 60 : 120); shake.add(p.mode === "slots" ? 0.2 : 0.5);
-        if (soundOn) { sound.slam(); }
-        if (sum(myW)) lastW = { ...myW };
-      }
-      if (now === "done" && from && from !== "done") celebrate(p);
-      renderCards(); renderSlip(); renderLive(); renderBanner();
-    }
-    if (now === "calls") {
-      drainBar();
-      const left = Math.ceil((segment(p).locks_at - serverNow()) / 1000);
-      if (left !== lastSecond) {
-        lastSecond = left;
-        renderBanner();
-        bump($("banner").querySelector(".n"));
-        if (left <= 3) buzz(25);
-        if (soundOn) sound.clock(left);
-      }
-    }
+    if (id !== phaseId) changePhase(p, now, id);
+    if (now === "calls") tickCountdown(segment(p));
   }
 
-  const secsLeft = (seg) => Math.max(0, Math.ceil((seg.locks_at - serverNow()) / 1000));
+  function changePhase(p, now, id) {
+    const wasLive = isLive(phase);
+    phase = now; phaseId = id;
+    if (now === "calls") { buzz([60, 40, 60]); lastSecond = null; paying = false; stage?.clearOverlay?.(); stage?.renderMarquee?.(); }
+    if (now === "lock") {
+      buzz(p.mode === "slots" ? 60 : 120); shake.add(p.mode === "slots" ? 0.2 : 0.5);
+      if (soundOn) sound.slam();
+      if (sum(myW)) lastW = { ...myW };
+    }
+    if (now === "done" && wasLive) celebrate(p);
+    renderCards(); renderSlip(); renderLive(); renderBanner();
+  }
+
+  /** Letzte Einsätze: Zeitbalken in jedem Bild, Zahl und Ton je Sekunde. */
+  function tickCountdown(seg) {
+    drainBar();
+    const left = secsLeft(seg);
+    if (left === lastSecond) return;
+    lastSecond = left;
+    renderBanner();
+    bump($("banner").querySelector(".n"));
+    if (left <= 3) buzz(25);
+    if (soundOn) sound.clock(left);
+  }
+
   const nameOf = (id) => state.entrants.find((e) => e.id === id)?.name ?? state.pick?.layout.names[String(id)];
 
   function renderBanner() {
     const p = state.pick, ph = stagePhase(p), seg = segment(p);
-    if (ph === "calls" && p.mode === "slots" && !$("gain").hidden) clearGain();   // Pause: das Ergebnis steht im Banner
+    if (ph === "calls" && p.mode === "slots" && !$("gain").hidden) gainBar.clear();   // Pause: das Ergebnis steht im Banner
     const html = bannerHtml({
-      ph, p, seg, left: ph === "calls" ? secsLeft(seg) : 0, poolSize: pool().length, slots: slots(),
+      ph, p, seg, left: ph === "calls" ? Math.max(0, secsLeft(seg)) : 0, poolSize: pool().length, slots: slots(),
       meId: state.me.id, myW, myOn, paying, canRepeat: !!lastW && repeatable(), tip: state.rules.tip,
     });
     if (setHtml($("banner"), html)) drainBar();
@@ -156,11 +163,9 @@ export function playPage() {
   function drainBar() {
     const bar = $("banner").querySelector(".brk-bar i"), seg = segment(state.pick);
     if (!bar || !seg) return;
-    const frac = Math.max(0, Math.min(1, (seg.locks_at - serverNow()) / Math.max(1, seg.locks_at - seg.calls_at)));
-    bar.style.transform = `scaleX(${frac.toFixed(4)})`;
+    bar.style.transform = `scaleX(${timeLeft(seg).toFixed(4)})`;
   }
 
-  let counting = false;
   function renderHud() {
     const t = total(), el = $("chips");
     if (shownTotal !== null && t !== shownTotal) {
@@ -171,7 +176,7 @@ export function playPage() {
         { onStep: (_, u) => { if (soundOn && u > 0 && u < 1 && up) sound.score(Math.floor(u * 6)); } })
         .then(() => { counting = false; el.textContent = fmt(free()); });
       bump(el);
-      if (up) clearGain();
+      if (up) gainBar.clear();
     } else if (!counting) el.textContent = fmt(free());
     shownTotal = t;
     const players = chipRanking(state.entrants);
@@ -227,84 +232,85 @@ export function playPage() {
 
   function renderLive() {
     const p = state.pick, ph = stagePhase(p);
-    const show = p && (p.mode === "slots" ? (ph !== "done" || fresh(p)) : (ph === "lock" || ph === "spin" || (ph === "done" && fresh(p))));
+    const recent = ph === "done" && isFresh(p);
+    // Glücksrad und Plinko brauchen die Bühne erst nach den letzten Tipps, Slots schon in der Einsatzpause
+    const show = recent || ph === "lock" || ph === "spin" || (ph === "calls" && p.mode === "slots");
     $("live").hidden = !show;
     $("live").classList.toggle("wide", p?.mode === "slots");
-    if (show) {
-      if (stageMode !== p.mode) {
-        stage?.destroy();
-        const old = $("canvas"), c = old.cloneNode(); old.replaceWith(c);
-        stage = new STAGES[p.mode](c, p.mode, { sound: false, compact: true });
-        stage.onLand = () => buzz(30);
-        if (p.mode === "slots") stage.onEvent = slotEvent;
-        stageMode = p.mode; stageKey = null;
-      }
-      const visible = p.mode === "slots" || p.locked;
-      const key = JSON.stringify([p.id, p.locked, p.rounds?.map((r) => r.locked)]);
-      if (key !== stageKey) {
-        stageKey = key;
-        stage.show({ slots: p.layout.slots, names: p.layout.names, layout: p.layout, skins: p.layout.skins, pick: visible ? p : null });
-      }
-    }
+    if (show) updateStage(p);
     const v = $("verdict");
-    if (ph === "done" && fresh(p) && p.locked) {
-      if (v.dataset.pick !== String(p.id) || v.hidden) {
-        v.dataset.pick = p.id;
-        verdict(p);
-      }
-    } else v.hidden = true;
+    if (!recent || !p.locked) v.hidden = true;
+    else if (v.dataset.pick !== String(p.id) || v.hidden) {
+      v.dataset.pick = p.id;
+      showVerdict(p);
+    }
+  }
+
+  function updateStage(p) {
+    if (stageMode !== p.mode) {
+      stage = mountStage(p.mode, stage, { sound: false, compact: true });
+      stage.onLand = () => buzz(30);
+      if (p.mode === "slots") stage.onEvent = slotEvent;
+      stageMode = p.mode; stageKey = null;
+    }
+    const key = JSON.stringify([p.id, p.locked, p.rounds?.map((r) => r.locked)]);
+    if (key === stageKey) return;
+    stageKey = key;
+    const visible = p.mode === "slots" || p.locked;
+    stage.show({ slots: p.layout.slots, names: p.layout.names, layout: p.layout, skins: p.layout.skins, pick: visible ? p : null });
   }
 
   // -- Slots: eigene Treffer live mitfühlen -------------------------------------------
-  function myStakes(round) {
-    const x = round?.payouts?.[String(state.me.id)];
-    return x ? { stakes: x.stakes, wins: x.wins } : null;
+  function slotEvent(type, e) {
+    const mine = e.round?.payouts?.[String(state.me.id)];         // { stakes, wins } dieser Runde, falls gesetzt
+    if (type === "spin") startSpin(e, mine);
+    if (type === "spin" || type === "tally") showPaying(type === "tally");
+    if (mine) SLOT_HITS[type]?.(e, mine);
   }
 
-  function slotEvent(type, e) {
-    const mine = myStakes(e.round);
-    if (type === "spin" && gainRound !== `${e.round.n}`) { gainRound = `${e.round.n}`; clearGain(); }
-    if (type === "spin") { spinBase = 0; spinX = 1; if (mine && Object.keys(mine.stakes).length) winbar(false); }
-    if ((type === "spin" && paying) || (type === "tally" && !paying)) { paying = type === "tally"; renderBanner(); }
-    if (!mine) return;
-    if (type === "pattern" && !e.i && mine.stakes[String(e.p.id)]) {   // Nachdreh-Spins zahlen nichts aus
+  function startSpin(e, mine) {
+    if (gainRound !== e.round.n) { gainRound = e.round.n; gainBar.clear(); }
+    gainBar.resetSpin();
+    if (mine && Object.keys(mine.stakes).length) gainBar.show();
+  }
+
+  function showPaying(now) {
+    if (paying === now) return;
+    paying = now;
+    renderBanner();
+  }
+
+  /** Was ein Ereignis des Automaten für die eigenen Einsätze bedeutet. */
+  const SLOT_HITS = {
+    pattern(e, mine) {
+      const stake = mine.stakes[String(e.p.id)];
+      if (e.i || !stake) return;                                   // Nachdreh-Spins zahlen nichts aus
       // Jedes Muster deines Symbols: Einsatz × Punkte × Quote, der Faktor kommt danach obendrauf
-      spinBase += mine.stakes[String(e.p.id)] * e.p.v * (state.pick?.layout?.q || 1);
-      winbar(true);
+      gainBar.addPattern(stake * e.p.v * (state.pick?.layout?.q || 1));
       buzz(18);
       if (soundOn) slotSfx.tick(Math.min(10, (e.k ?? 0) + 2));
       bump(document.querySelector(`.card[data-id="${e.p.id}"]`));
-    } else if (type === "mult" && spinBase > 0) {
-      // Faktor fällt: dein Gewinn vervielfacht sich sichtbar
-      spinX = e.spin.mult.slice(0, e.k + 1).reduce((m, [, , v]) => m * v, 1);
-      spinX = Math.min(spinX, e.spin.x);
-      winbar(true, true);
+    },
+    mult(e) {
+      if (!gainBar.base) return;
+      gainBar.setMult(multUpTo(e.spin, e.k));                      // dein Gewinn vervielfacht sich sichtbar
       buzz([30, 30, 60]);
-    } else if (type === "tally") {
-      const w = mine.wins[e.i] || 0;
-      if (!w) return;
-      gain += w; spinBase = 0; spinX = 1;
-      winbar(true, false, true);
-      buzz(e.spin.tier >= 3 ? [60, 40, 60, 40, 160] : [40, 30, 80]);
-      shake.add(Math.min(0.6, 0.15 + e.spin.tier * 0.12));
+    },
+    tally(e, mine) {
+      const win = mine.wins[e.i] || 0, { tier } = e.spin;
+      if (!win) return;
+      gainBar.settle(win);
+      buzz(tier >= 3 ? [60, 40, 60, 40, 160] : [40, 30, 80]);
+      shake.add(Math.min(0.6, 0.15 + tier * 0.12));
       const c = center($("live"));
-      particles.burst(c.x, c.y, { n: 14 + e.spin.tier * 10, kind: "chip", speed: 10, up: 8 });
-      pop(`+${fmt(w)}`, $("live"), { color: "var(--gold-hi)", size: "2.6rem" });
-      if (soundOn) slotSfx.win(e.spin.tier >= 3);
-    }
-  }
+      particles.burst(c.x, c.y, { n: 14 + tier * 10, kind: "chip", speed: 10, up: 8 });
+      pop(`+${fmt(win)}`, $("live"), { color: "var(--gold-hi)", size: "2.6rem" });
+      if (soundOn) slotSfx.win(tier >= 3);
+    },
+  };
 
-  /** Gewinnleiste: bisher in dieser Runde + laufender Spin (vor Faktor) × Faktor. */
-  function winbar(bump, slam = false, done = false) {
-    const el = $("gain"), m = winbarModel({ gain, base: spinBase, x: spinX, done });
-    el.hidden = false;
-    el.classList.toggle("hit", m.hit);
-    el.classList.toggle("done", done);
-    el.innerHTML = winbarHtml(m, { bump, slam });
-  }
-  function clearGain() { gain = 0; spinBase = 0; spinX = 1; $("gain").hidden = true; }
-
-  function verdict(p) {
+  // -- Urteil nach der Ziehung --------------------------------------------------------
+  function showVerdict(p) {
     const v = $("verdict"), view = verdictView(p, state.me.id);
     v.className = view.className;
     v.innerHTML = view.html;
@@ -316,7 +322,7 @@ export function playPage() {
     if (verdictFor === p.id) return;
     verdictFor = p.id;
     await sleep(60);
-    const cls = verdict(p);
+    const cls = showVerdict(p);
     const isMe = p.winner_id === state.me.id;
     const c = center($("verdict"));
     if (cls === " hit") {
@@ -343,11 +349,10 @@ export function playPage() {
   }
 
   // ---------------------------------------------------------------------------
-  // Tippen und Setzen: sofort zeigen und sofort senden. Immer nur eine Anfrage unterwegs;
-  // was währenddessen dazukommt, geht gebündelt mit der nächsten raus.
-  function queue() {
-    pending = dirty = true;
-    if (!sending) send();
+  // Tippen und Setzen: sofort zeigen und sofort senden.
+  function showBets() {
+    renderCards(); renderSlip();
+    $("chips").textContent = fmt(free());
   }
 
   function tip(on) {
@@ -356,89 +361,85 @@ export function playPage() {
     buzz(myOn ? 12 : 6);
     if (soundOn) sound.chip(myOn ? 2 : 1);
     renderCards(); renderSlip();
-    queue();
+    sender.queue();
   }
 
-  function wager(on, stake, { from } = {}) {
+  /** Einsatz auf einen Namen setzen (0: zurücknehmen), höchstens so viel, wie noch frei ist. */
+  function wager(on, stake, from) {
     if (!bettingOpen()) return;
     const k = String(on), before = myW[k] || 0;
     stake = Math.max(0, Math.min(before + free(), Math.round(stake)));
     const delta = stake - before;
     if (stake) myW[k] = stake; else delete myW[k];
-    renderCards(); renderSlip();
-    $("chips").textContent = fmt(free());
+    showBets();
     if (delta > 0) {
       buzz(10);
       if (soundOn) sound.chip(Math.min(5, 1 + Math.floor(delta / 100)));
       const card = document.querySelector(`.card[data-id="${on}"]`);
-      pop(`+${fmt(delta)}`, from || card || $("slip"), { size: "2.2rem" });
+      pop(`+${fmt(delta)}`, from, { size: "2.2rem" });
       bump(card?.querySelector(".mine"));
     } else if (delta < 0) {
       buzz(6);
       if (soundOn) sound.chip(1);
     }
-    queue();
+    sender.queue();
   }
 
-  async function send() {
-    sending = true;
-    while (dirty) {
-      dirty = false;
-      try {
-        if (slots()) await api(`/api/d/${code}/wager`, { token, wagers: myW });
-        else await api(`/api/d/${code}/tip`, { token, entrant_id: myOn });
-      } catch (err) {
-        toast(err.message); buzz([40, 40, 40]); shake.add(0.25);
-        if (dirty) continue;
-        pending = false;
-        try { render(await api(`/api/d/${code}/state?token=${encodeURIComponent(token)}`)); } catch {}
-      }
-    }
-    sending = pending = false;
+  /** Alle Einsätze auf einmal ersetzen. */
+  function replaceWagers(stakes) {
+    myW = { ...stakes };
+    showBets();
+    sender.queue();
   }
 
   function setupInput() {
     $("cards").onclick = (e) => {
       const b = e.target.closest(".card");
-      if (!b || b.disabled) return;
-      const id = +b.dataset.id;
-      bump(b);
-      if (!slots()) { tip(id); return; }
-      if (sel !== id) {            // erst wählen; beim ersten Mal gleich 50 drauf
-        sel = id;
-        if (!myW[String(id)] && free() > 0) wager(id, Math.min(50, free()), { from: b });
-        else { renderCards(); renderSlip(); buzz(8); }
-        return;
-      }
-      wager(id, (myW[String(id)] || 0) + Math.min(50, free()), { from: b });
+      if (b && !b.disabled) tapCard(b, +b.dataset.id);
     };
     $("slipLine").onclick = (e) => {
       if (!e.target.closest("[data-repeat]") || !repeatable() || !bettingOpen()) return;
-      myW = { ...lastW };
-      sel = +Object.keys(myW)[0];
-      renderCards(); renderSlip(); $("chips").textContent = fmt(free());
+      sel = +Object.keys(lastW)[0];
+      replaceWagers(lastW);
       buzz([20, 30, 20]); if (soundOn) sound.chip(4);
       pop(`${fmt(sum(myW))}`, $("slip"), { size: "2.2rem" });
-      queue();
     };
     $("slipChips").onclick = (e) => {
       const b = e.target.closest("button");
-      if (!b || b.disabled) return;
-      if (b.dataset.clear !== undefined) {
-        if (!slots()) { tip(null); return; }
-        myW = {}; renderCards(); renderSlip(); $("chips").textContent = fmt(free());
-        buzz(6); if (soundOn) sound.chip(1); queue(); return;
-      }
-      if (!sel) {
-        toast("Erst ein Symbol antippen");
-        $("cards").querySelectorAll(".card").forEach((c) => bump(c));
-        buzz(30);
-        return;
-      }
-      const now = myW[String(sel)] || 0;
-      if (b.dataset.all !== undefined) { wager(sel, now + free(), { from: b }); shake.add(0.3); buzz([30, 30, 60]); return; }
-      wager(sel, now + +b.dataset.add, { from: b });
+      if (b && !b.disabled) tapChip(b);
     };
+    setupSoundButton();
+  }
+
+  function tapCard(card, id) {
+    bump(card);
+    if (!slots()) { tip(id); return; }
+    const stake = myW[String(id)] || 0, fresh = sel !== id;
+    sel = id;
+    // Schon gesetztes Symbol erst nur wählen; sonst legt jedes Antippen Chips drauf
+    if (fresh && (stake || free() <= 0)) { renderCards(); renderSlip(); buzz(8); }
+    else wager(id, stake + Math.min(CHIP_STEP, free()), card);
+  }
+
+  function tapChip(b) {
+    if (b.dataset.clear !== undefined) {
+      if (!slots()) { tip(null); return; }
+      replaceWagers({});
+      buzz(6); if (soundOn) sound.chip(1);
+      return;
+    }
+    if (!sel) {
+      toast("Erst ein Symbol antippen");
+      $("cards").querySelectorAll(".card").forEach(bump);
+      buzz(30);
+      return;
+    }
+    const all = b.dataset.all !== undefined;
+    wager(sel, (myW[String(sel)] || 0) + (all ? free() : +b.dataset.add), b);
+    if (all) { shake.add(0.3); buzz([30, 30, 60]); }
+  }
+
+  function setupSoundButton() {
     const sb = $("sndBtn");
     sb.setAttribute("aria-pressed", soundOn);
     if (soundOn) sound.unlock();

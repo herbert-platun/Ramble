@@ -4,9 +4,6 @@ import { clamp } from "../core.js";
 import { TAU, reduced } from "../fx.js";
 import { C, FONT, Stage, drawBall, fitLabel, label, plinkoShape } from "./stage.js";
 
-// ===========================================================================
-// Plinko: eine Kugel, ein Fach pro Name
-// ===========================================================================
 const DROP = 600, LAND = 450, START = 400;
 const hop = (k) => 520 - k * 14;
 

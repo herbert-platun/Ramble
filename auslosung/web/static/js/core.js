@@ -1,8 +1,4 @@
 // Grundlagen für alle Seiten: API, Server-Uhr, Event-Stream, Toast, Speicher, Hilfen
-// =============================================================================
-// Grundlagen
-// =============================================================================
-// Gemeinsame Helfer für Lobby, großen Bildschirm und Handy.
 export const MODE_NAMES = { wheel: "Glücksrad", plinko: "Plinko", slots: "Slots" };
 
 // Feldfarben, in dieser Reihenfolge reihum vergeben
@@ -57,7 +53,7 @@ export function live(url, onState, onStatus = () => {}) {
 
 /** Liste auf neues HTML bringen, ohne bestehende Einträge (data-key) zu ersetzen:
  *  nur so laufen Übergänge, Druck- und Aufzuck-Animationen beim Aktualisieren weiter. */
-export function patch(box, html) {
+function patch(box, html) {
   const t = document.createElement("template");
   t.innerHTML = html;
   const old = new Map([...box.children].map((el) => [el.dataset.key, el]));
@@ -144,7 +140,7 @@ export function pickPhase(pick) {
 }
 
 /** Slots: die Runde, die gerade läuft oder als Nächstes kommt (null außerhalb einer Session). */
-export function currentRound(pick, t = serverNow()) {
+function currentRound(pick, t = serverNow()) {
   if (!pick?.rounds?.length) return null;
   let r = pick.rounds[0];
   for (const x of pick.rounds) if (x.calls_at <= t) r = x;
@@ -178,6 +174,18 @@ export function phaseKey(pick) {
   return ph && `${pick.id}:${ph}:${segment(pick)?.n ?? 0}`;
 }
 
+/** Läuft gerade eine Ziehung (von den letzten Einsätzen bis vor das Ergebnis)? */
+export const isLive = (phase) => !!phase && phase !== "done";
+
+/** Ergebnis so frisch, dass es sich noch zu zeigen lohnt. */
+export const isFresh = (pick) => serverNow() - pick.ends_at < 10 * 60_000;
+
+/** Sekunden bis „Nichts geht mehr". */
+export const secsLeft = (seg) => Math.ceil((seg.locks_at - serverNow()) / 1000);
+
+/** Rest der Einsatzzeit, 1 (gerade offen) bis 0 (gesperrt). */
+export const timeLeft = (seg) => clamp((seg.locks_at - serverNow()) / Math.max(1, seg.locks_at - seg.calls_at), 0, 1);
+
 // -- Punkte und Chips --------------------------------------------------------------
 /** Summe aller Werte eines Objekts, z. B. Einsätze {name_id: chips}. */
 export const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
@@ -192,6 +200,9 @@ export function sessionPoints(rounds) {
   return out;
 }
 
+/** Faktor eines Spins, nachdem seine Faktorzellen 0 … k gezündet haben (gedeckelt wie im Server). */
+export const multUpTo = (spin, k) => Math.min(spin.x, spin.mult.slice(0, k + 1).reduce((m, [, , v]) => m * v, 1));
+
 /** Bestenliste: Spieler mit Handy nach Chips, gesetzte Einsätze zählen mit. */
 export const chipRanking = (entrants) => entrants.filter((e) => e.phone)
   .map((e) => ({ ...e, total: e.chips + sum(e.wagers) }))
@@ -201,7 +212,7 @@ export const chipRanking = (entrants) => entrants.filter((e) => e.phone)
 export const signed = (v, fmt) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${fmt(Math.abs(v))}`;
 
 // -- Slot-Symbole -----------------------------------------------------------------
-export const SPECIALS = { W: ["star", "Joker", "wild"], N: ["snakeeyes", "Niete", "bust"] };
+const SPECIALS = { W: ["star", "Joker", "wild"], N: ["snakeeyes", "Niete", "bust"] };
 
 // Farbe, die jedes Bild in der ersten Runde des Vorrats bekommt (wie BASE_ACCENT in game/slots.py).
 // Ab dem neunten Namen wiederholen sich die Bilder in anderer Farbe: dann färbt sich das Bild selbst mit.

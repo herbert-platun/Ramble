@@ -39,15 +39,27 @@ nginx, Apache, systemd, Docker/Caddy und HTTPS: siehe [deploy/README.md](deploy/
 
 ```sh
 python3 -m unittest          # Tests
+node --test tests/js/*.test.js   # JavaScript-Tests
 ruff check . && mypy         # Stil und Typen (pip install ruff mypy)
 python3 tools/bundle.py      # baut dist/auslosung.py
 BASE=http://127.0.0.1:8770 node tests/e2e/flow.js   # Browser-Test (Playwright), Server dazu starten
 python3 tools/loadtest.py    # Lasttest mit echten Event-Streams (Server mit --proxy starten)
 ```
 
-`auslosung/game` ist die Spiellogik (rein bzw. mit SQLite), `routes.py` die Routentabelle, `handler.py` die HTTP-Mechanik,
-`app.py` der Zustand für alle Geräte samt Versand, `auslosung/web` Vorlagen und Frontend
-(ES-Module, kein Build-Schritt), `auslosung/migrations` das Schema (`NNNN_name.sql`, Nummern nie ändern).
+Wo was steht:
+
+| Ort | Aufgabe |
+| --- | --- |
+| `game/draws.py` | alles, was man mit einem Tisch tun kann: prüft Eingaben, hält die Transaktionen |
+| `game/picking.py`, `bets.py`, `groups.py`, `queries.py` | Ablauf der Ziehung, Tipps und Einsätze, Gruppen, gemeinsame Abfragen |
+| `game/slots.py`, `plinko.py`, `rules.py` | reine Regeln ohne Datenbank |
+| `views.py`, `app.py` | was die Geräte sehen; Versand und Zeitplan |
+| `routes.py`, `routing.py`, `handler.py` | Routentabelle, Router, HTTP-Mechanik |
+| `web/static/js/pages` | Seiten: `host.js` und `play.js` halten Zustand und Phasen, `*-view.js` sind reine Ansichten ohne DOM |
+| `web/static/js/stages` | Bühnen für Glücksrad, Plinko und Slots |
+| `migrations` | Schema (`NNNN_name.sql`, Nummern nie ändern) |
+
+Die Pfade gelten ab `auslosung/`. Das Frontend besteht aus ES-Modulen ohne Build-Schritt.
 
 ## Lizenz
 

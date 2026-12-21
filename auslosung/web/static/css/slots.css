@@ -170,7 +170,6 @@
   -webkit-text-stroke: .05em var(--line); paint-order: stroke fill; text-shadow: 0 .06em 0 var(--line);
 }
 .slot-hud .counter.zero { color: var(--mute); }
-.slot-hud .counter.tick { animation: counter-tick .14s var(--pop); }
 .slot-hud .counter[data-tier="3"], .slot-hud .counter[data-tier="4"] { color: var(--gold-hi); text-shadow: 0 .06em 0 var(--line), var(--glow-3); }
 /* Punkte × Faktor = Ergebnis, wie bei Balatro: zwei Kästen, die einzeln rucken */
 .slot-hud .sop { font: calc(var(--slot-cell) * .3)/1 var(--f-big); color: var(--mute); }
@@ -257,7 +256,6 @@
 @keyframes draw { to { stroke-dashoffset: 0; } }
 @keyframes score-rise { 0% { transform: translate(-50%, -50%) scale(.4); opacity: 0; } 18% { transform: translate(-50%, -70%) scale(1.2); opacity: 1; }
   75% { opacity: 1; } 100% { transform: translate(-50%, -170%) scale(1); opacity: 0; } }
-@keyframes counter-tick { 40% { transform: scale(1.14); } }
 @keyframes banner-slam { 0% { transform: scale(2.6) rotate(-4deg); opacity: 0; } 60% { transform: scale(.92); opacity: 1; } 100% { transform: scale(1); } }
 @keyframes banner-out { to { transform: scale(.7); opacity: 0; } }
 @keyframes stamp-in { from { transform: scale(2) rotate(-10deg); opacity: 0; } }

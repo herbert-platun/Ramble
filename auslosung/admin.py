@@ -77,36 +77,32 @@ class Admin:
             " WHERE d.code LIKE ? OR d.title LIKE ? OR g.name LIKE ? ORDER BY active_at DESC LIMIT 500", like, like, like)
 
     def draw(self, code: str) -> dict:
-        d = self.get(code)
-        picks = []
-        for p in self.db.all("SELECT * FROM picks WHERE draw_id = ? ORDER BY id DESC LIMIT 200", d["id"]):
-            row = {k: p[k] for k in ("id", "mode", "winner", "started_at", "ends_at", "cleared", "locked")}
-            if p["mode"] == "slots":
-                rounds = self.db.all("SELECT payouts FROM rounds WHERE pick_id = ?", p["id"])
-                bets = [b for r in rounds for b in json.loads(r["payouts"]).values()]
-                row |= {"rounds": len(rounds), "bets": len(bets),
-                        "staked": sum(sum(b["stakes"].values()) for b in bets), "paid": sum(b["win"] for b in bets)}
-            else:
-                pay = json.loads(p["payouts"] or "{}")
-                row |= {"tips": len(json.loads(p["tips"] or "{}")), "hits": len(pay.get("hits", []))}
-            picks.append(row)
-        wagers: dict[int, int] = {}
-        for w in self.db.all("SELECT w.* FROM wagers w JOIN entrants e ON e.id = w.entrant_id WHERE e.draw_id = ?",
-                             d["id"]):
-            wagers[w["entrant_id"]] = wagers.get(w["entrant_id"], 0) + w["stake"]
-        group = d["group_id"] and self.db.one("SELECT id, name FROM groups WHERE id = ?", d["group_id"])
+        d = self.draws.fetch(code)
+        wagers = self.draws.wagers(d)
+        entrants = self.db.all("SELECT id, name, token IS NOT NULL AS phone, chips, tip_id, member_id IS NOT NULL AS member,"
+                               " created_at FROM entrants WHERE draw_id = ? ORDER BY id", d["id"])
+        picks = self.db.all("SELECT * FROM picks WHERE draw_id = ? ORDER BY id DESC LIMIT 200", d["id"])
         return {"draw": {k: d[k] for k in ("code", "title", "mode", "rounds", "created_at", "host_key")}
-                | {"group": group or None},
-                "entrants": [e | {"staked": wagers.get(e["id"], 0)} for e in self.db.all(
-                    "SELECT e.id, e.name, e.token IS NOT NULL AS phone, e.chips, e.tip_id, e.member_id IS NOT NULL"
-                    " AS member, e.created_at FROM entrants e WHERE e.draw_id = ? ORDER BY e.id", d["id"])],
-                "picks": picks}
+                | {"group": self.draws.group_of(d)},
+                "entrants": [e | {"staked": sum(wagers.get(e["id"], {}).values())} for e in entrants],
+                "picks": [self._pick_summary(p) for p in picks]}
+
+    def _pick_summary(self, p: dict) -> dict:
+        """Eine Ziehung als Tabellenzeile: Eckdaten und was dabei gesetzt oder getippt wurde."""
+        row = {k: p[k] for k in ("id", "mode", "winner", "started_at", "ends_at", "cleared", "locked")}
+        if p["mode"] == "slots":
+            rounds = self.db.all("SELECT payouts FROM rounds WHERE pick_id = ?", p["id"])
+            bets = [b for r in rounds for b in json.loads(r["payouts"]).values()]
+            return row | {"rounds": len(rounds), "bets": len(bets),
+                          "staked": sum(sum(b["stakes"].values()) for b in bets), "paid": sum(b["win"] for b in bets)}
+        hits = json.loads(p["payouts"] or "{}").get("hits", [])
+        return row | {"tips": len(json.loads(p["tips"] or "{}")), "hits": len(hits)}
 
     def groups(self) -> list[dict]:
         return self.draws.groups()
 
     def export(self, code: str) -> dict:
-        d = self.get(code)
+        d = self.draws.fetch(code)
         def rows(table: str) -> list[dict]:
             return self.db.all(f"SELECT * FROM {table} WHERE draw_id = ? ORDER BY id", d["id"])
 
@@ -123,10 +119,10 @@ class Admin:
         title = " ".join((title or "").split())[:60]
         if not title:
             raise DrawError("Die Frage darf nicht leer sein")
-        self.db.execute("UPDATE draws SET title = ? WHERE id = ?", title, self.get(code)["id"])
+        self.db.execute("UPDATE draws SET title = ? WHERE id = ?", title, self.draws.fetch(code)["id"])
 
     def set_chips(self, code: str, entrant_id, chips) -> None:
-        d = self.get(code)
+        d = self.draws.fetch(code)
         self.draws.ensure_idle(d)
         chips = int(chips)
         if not 0 <= chips <= 10_000_000:
@@ -134,7 +130,7 @@ class Admin:
         self.db.execute("UPDATE entrants SET chips = ? WHERE id = ? AND draw_id = ?", chips, int(entrant_id), d["id"])
 
     def rename_entrant(self, code: str, entrant_id, name: str) -> None:
-        d = self.get(code)
+        d = self.draws.fetch(code)
         name = clean_name(name)
         if self.db.value("SELECT 1 FROM entrants WHERE draw_id = ? AND name = ? COLLATE NOCASE AND id != ?",
                          d["id"], name, int(entrant_id)):
@@ -142,7 +138,7 @@ class Admin:
         self.db.execute("UPDATE entrants SET name = ? WHERE id = ? AND draw_id = ?", name, int(entrant_id), d["id"])
 
     def delete_draw(self, code: str) -> None:
-        d = self.get(code)
+        d = self.draws.fetch(code)
         self.draws.ensure_idle(d)
         self.db.execute("DELETE FROM draws WHERE id = ?", d["id"])     # Namen und Ziehungen fallen mit
 
@@ -178,9 +174,3 @@ class Admin:
                     "ms": round((time.perf_counter() - t0) * 1000, 1)}
         finally:
             conn.close()
-
-    def get(self, code: str) -> dict:
-        d = self.draws.get(code)
-        if not d:
-            raise LookupError("Diesen Tisch gibt es nicht")
-        return d
